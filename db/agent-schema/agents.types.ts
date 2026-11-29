@@ -52,6 +52,8 @@ export type NodeCategory = "chat_model" | "tool" | "io" | "memory";
 // Not limited to these.
 export type Handler =
   | "openai_chat"
+  | "openai_guard"
+  | "openai_knowledge_gap"
   | "anthropic_chat"
   | "gemini_chat"
   | "deepseek_chat"
@@ -147,6 +149,14 @@ export interface Agent {
   template_id: string;    // FK → agent_templates._id, same project
   name: string;
   description?: string;   // what the agent is for
+  metadata?: {
+    persona?: string;                 // e.g. "Alex, a customer support representative"
+    businessName?: string;            // e.g. "NVIDIA"
+    serviceTone?: string;             // e.g. "Polite and very courteous"
+    primaryObjective?: string;        // e.g. "Help customers resolve their needs"
+    secondaryObjective?: string;      // e.g. "Mention Product 1 when relevant"
+    marketResearchObjective?: string; // e.g. "Learn about customer preferences and related product interest"
+  };
   status: AgentStatus;
   rag_enabled?: boolean;  // its nodes with rag_search search rag_id
   rag_id?: string;        // FK → rags._id, same project; required when rag_enabled
@@ -190,6 +200,25 @@ export interface AgentMemory {
   convo_id: string;       // UUID: the conversation's id, the caller's pick
   chat_history: Record<string, unknown>; // the nodes' own, in any shape
   updated_at: Date;
+}
+
+// ---------- agents/{agent_id}/conversations ----------
+
+// What the business's information lacked to answer a conversation, as
+// an openai_knowledge_gap node finds it. The document id is the
+// conversation's id; each turn's gaps are merged in, each by its own id.
+export interface Conversation {
+  agent_id: string;       // FK → agents._id, the parent record
+  project_id: string;     // FK → projects._id
+  convo_id: string;       // UUID: the conversation's id, the caller's pick
+  knowledge_gaps: Record<string, KnowledgeGap>; // by a UUID of each
+  updated_at: Date;
+}
+
+export interface KnowledgeGap {
+  question: string;       // what the customer wanted to know
+  what_to_add: string;    // what the business should add to answer it
+  created_at: Date;
 }
 
 // The chat_history a chat_history node keeps: the summary of the

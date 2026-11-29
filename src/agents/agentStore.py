@@ -6,6 +6,7 @@ conversations: Firestore, cached in memoryDb.
     nodeType = await fetchNodeType(node["node_type_id"])
     chatHistory = await fetchChatHistory(agentId, convoId)
     await saveChatHistory(agentId, projectId, convoId, chatHistory)
+    await saveKnowledgeGaps(agentId, projectId, convoId, gaps)
     template = await fetchStored(AGENT_TEMPLATES, templateId)
     await saveRecords([(AGENT_TEMPLATES, template), (AGENTS, agent)])
 
@@ -25,11 +26,22 @@ none, then to the cache, so this process reads them as saved.
 A conversation's chat history is an `agent_memory` record: whatever the
 agent's nodes keep of it, a plain dict, read as the records above are,
 and saved after every answer the agent gives in the conversation - to
-Firestore, then to its cache, of at most MEMORY_CACHE_MAX_RECORDS
-conversations, so the next query reads it from memoryDb rather than
-Firestore.
+its cache first, of at most MEMORY_CACHE_MAX_RECORDS conversations, so
+the conversation's next query reads it from memoryDb at once, even while
+Firestore is being written; then to Firestore. A write Firestore refuses
+leaves the cache a turn ahead of it, until the next save writes the
+whole history again.
+
+What a conversation showed the business's information lacks - its
+knowledge gaps, each the `question` asked and `what_to_add` - is kept
+under the agent, in a document of its `conversations`, by the
+conversation's id: `agents/{agentId}/conversations/{convoId}`. Each
+save merges its gaps into `knowledge_gaps`, each under an id of its
+own, so nothing is read first, and nothing saved before is lost.
+Never cached: the business reads them, not the agent.
 """
 
+import uuid
 from datetime import datetime, timezone
 
 from DbAdapters import Document, setOperation
@@ -43,6 +55,8 @@ CACHED_COLLECTIONS = (AGENTS, AGENT_TEMPLATES, NODE_TYPES)
 # A project's keys, read as stored, never cached.
 CREDENTIALS = "credentials"
 AGENT_MEMORY = "agent_memory"
+# The subcollection of an agent's conversations, under its record.
+CONVERSATIONS = "conversations"
 
 # Records each collection's cache keeps before it drops the least used.
 CACHE_MAX_RECORDS = 100
@@ -123,10 +137,13 @@ async def fetchChatHistory(agentId: str, convoId: str) -> dict | None:
 async def saveChatHistory(
     agentId: str, projectId: str, convoId: str, chatHistory: dict
 ) -> None:
-    """Save `chatHistory` as the agent's conversation `convoId`'s: to
-    Firestore, then to the cache, so the next query finds it there.
+    """Save `chatHistory` as the agent's conversation `convoId`'s: to the
+    cache first, so the next query finds it there at once, without
+    waiting on Firestore, then to Firestore.
 
-    The cache is written last, so it never holds what Firestore does not.
+    Raises:
+        Exception: Whatever Firestore raises; the cache keeps the history
+            all the same, and the next save writes it whole.
     """
     chatHistoryId = chatHistoryIdOf(agentId, convoId)
     record = {
@@ -136,10 +153,40 @@ async def saveChatHistory(
         "chat_history": chatHistory,
         "updated_at": datetime.now(timezone.utc),
     }
+    getMemoryDb().addRecord(AGENT_MEMORY, chatHistoryId, record)
     await utilities.getFirestoreAdapter().upsertDocument(
         AGENT_MEMORY, Document(chatHistoryId, record)
     )
-    getMemoryDb().addRecord(AGENT_MEMORY, chatHistoryId, record)
+
+
+def conversationsOf(agentId: str) -> str:
+    """The path of the agent's `conversations`, under its record."""
+    return f"{AGENTS}/{agentId}/{CONVERSATIONS}"
+
+
+async def saveKnowledgeGaps(
+    agentId: str, projectId: str, convoId: str, gaps: list[dict]
+) -> None:
+    """Merge `gaps` - each a `question` and `what_to_add` - into the
+    agent's conversation `convoId`'s, in Firestore, each under an id
+    of its own, with when it was found.
+
+    Raises:
+        Exception: Whatever Firestore raises; the gaps are not kept.
+    """
+    now = datetime.now(timezone.utc)
+    record = {
+        "agent_id": agentId,
+        "project_id": projectId,
+        "convo_id": convoId,
+        "knowledge_gaps": {
+            str(uuid.uuid4()): {**gap, "created_at": now} for gap in gaps
+        },
+        "updated_at": now,
+    }
+    await utilities.getFirestoreAdapter().upsertDocument(
+        conversationsOf(agentId), Document(convoId, record), merge=True
+    )
 
 
 registerCaches()

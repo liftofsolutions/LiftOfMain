@@ -29,6 +29,7 @@ from langchain_core.messages import (
     ToolMessage,
 )
 
+from agents.nodes.channelFormat import formatOf
 from agents.nodes.chatHistoryNode import historyMessagesOf, summaryOf
 from agents.nodes.chatModelNode import (
     DEFAULT_ROLE,
@@ -38,7 +39,11 @@ from agents.nodes.chatModelNode import (
     nextStepOf,
 )
 from agents.nodes.credential import Credential
-from agents.nodes.specialNodes import OUTPUT_ABOUT, OUTPUT_NODE_ID
+from agents.nodes.specialNodes import (
+    OUTPUT_ABOUT,
+    OUTPUT_NODE_ID,
+    awaitChatHistory,
+)
 from LLM import ChatModel, buildChatModel
 
 # The guard's provider, and the setting of its config it may change.
@@ -66,6 +71,7 @@ class FastSupportNode(OpenAIChatNode):
         it is configured."""
         super().__init__(nodeId, name)
         self.guardModel: ChatModel | None = None
+        self.guardPrompt: str | None = None
 
     def configure(
         self,
@@ -75,8 +81,8 @@ class FastSupportNode(OpenAIChatNode):
         """Build the support model, then the guard's.
 
         Raises:
-            KeyError: If the config names no guard, or a model
-                `configLLM.json` does not list.
+            KeyError: If the config names no guard, or no prompt of
+                its, or a model `configLLM.json` does not list.
         """
         super().configure(credential, config)
         guard = self.config["guard"]
@@ -88,10 +94,12 @@ class FastSupportNode(OpenAIChatNode):
         self.guardModel = buildChatModel(
             DEFAULT_ROLE, GUARD_PROVIDER, guard["model"], settings
         )
+        self.guardPrompt = self.filledPrompt(guard["system_prompt"])
 
     def deconfigure(self) -> None:
-        """Delete the guard's model, then the rest."""
+        """Delete the guard's model and prompt, then the rest."""
         self.guardModel = None
+        self.guardPrompt = None
         super().deconfigure()
 
     async def __call__(self, state: dict) -> dict:
@@ -113,7 +121,7 @@ class FastSupportNode(OpenAIChatNode):
             ToolMessage(found, tool_call_id=EARLY_SEARCH_ID),
         ]
         answered = await self._answerWithSearches(
-            [*self._messagesFor(state), *searched]
+            [*await self._messagesFor(state), *searched]
         )
         added = [*searched, *answered]
         return {"messages": added, "answer": added[-1].text}
@@ -123,14 +131,20 @@ class FastSupportNode(OpenAIChatNode):
         chat model node is - its own prompt first."""
         nextStep = await self.guardModel.llm.with_structured_output(
             nextStepOf(GUARD_CHOICES)
-        ).ainvoke(self._guardMessagesFor(state))
+        ).ainvoke(await self._guardMessagesFor(state))
         return AIMessage(nextStep.message), nextStep.next
 
-    def _guardMessagesFor(self, state: dict) -> list[BaseMessage]:
+    async def _guardMessagesFor(self, state: dict) -> list[BaseMessage]:
         """The guard's prompt, the summary of the chat history, its
-        messages, then every message in `state`."""
+        messages, then every message in `state` - once the history is
+        loaded."""
+        await awaitChatHistory()
         chatHistory = state.get("chatHistory", {})
-        systemPrompt = self.config["guard"]["system_prompt"]
+        systemPrompt = self.guardPrompt
+        # Turning a message away, its reply goes out to the customer.
+        channelFormat = formatOf(state.get("channel"))
+        if channelFormat:
+            systemPrompt = f"{systemPrompt}\n\n{channelFormat}"
         summary = summaryOf(chatHistory)
         if summary:
             systemPrompt = f"{systemPrompt}\n\n{SUMMARY_ABOUT}\n{summary}"

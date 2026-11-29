@@ -19,9 +19,10 @@ MongoDB-style documents; works on Firestore today.
 |---|---|---|
 | `node_types` | Platform, or one project | Reusable node templates: category, handler, default config |
 | `agent_templates` | Platform, or one project | An agent's structure: embedded `nodes[]`, `edges[]` and `triggers[]` |
-| `agents` | One project | The running agent: which template, name, status; `rag_enabled`, with the `rag_id` of its knowledge base |
+| `agents` | One project | The running agent: which template, name, status, optional descriptive `metadata`; `rag_enabled`, with the `rag_id` of its knowledge base |
 | `credentials` | One project | Keys and account details a node uses; secrets encrypted |
 | `agent_memory` | One agent | A conversation's chat history: whatever the agent's nodes keep of it, as a plain object |
+| `agents/{agentId}/conversations` | One agent | Per conversation, what the business's information lacked to answer it: its `knowledge_gaps` |
 
 Embedded inside `agent_templates`:
 
@@ -40,6 +41,7 @@ projects        1 ── 0..N  credentials
 rags         0..1 ── 0..N  agents              (rag_id, set when rag_enabled; Knowledge schema)
 agent_templates 1 ── 0..N  agents
 agents          1 ── 0..N  agent_memory        (one per conversation)
+agents          1 ── 0..N  conversations       (subcollection; one per conversation with knowledge gaps)
 agent_templates 1 ── N     nodes      (embedded)
 agent_templates 1 ── 1..N  edges      (embedded)
 agent_templates 1 ── 0..N  triggers   (embedded)
@@ -53,7 +55,7 @@ nodes           1 ── 0..N  triggers
 
 | category | Examples (`handler`) | Role |
 |---|---|---|
-| `chat_model` | `anthropic_chat`, `openai_chat`, `gemini_chat` | The model; `config` holds model, temperature, `system_prompt` |
+| `chat_model` | `anthropic_chat`, `openai_chat`, `gemini_chat` | The model; `config` holds model, temperature, `system_prompt` (a base prompt, `{{persona}}` and the agent's other details filled in) |
 | `tool` | `tavily_search`, `http_api` | Called by the model while processing |
 | `io` | `whatsapp`, `email`, `line`, `cron` | Receives events (via triggers) and sends messages |
 | `memory` | `chat_history` | Keeps the conversation's chat history, summarised once it grows long |
@@ -62,7 +64,13 @@ nodes           1 ── 0..N  triggers
 handler, e.g. "Acme CRM lookup" = `handler: "http_api"` with the URL in its default `config`.
 
 Only the nodes a template's edges name run in the agent's graph, and today those are chat models -
-`openai_chat`, `gemini_chat`, `deepseek_chat` and `xai_chat` have node classes - and `chat_history`. `io` nodes
+`openai_chat`, `gemini_chat`, `deepseek_chat` and `xai_chat` have node classes - and `chat_history`, and
+`openai_guard`: an OpenAI chat node with `rag_search` that picks whether a message goes on to the customer agent
+or is turned away, and searches the rag for it at the same time, the search handed on as the agent's first; and
+`openai_knowledge_gap`: an OpenAI chat node that, once the turn is answered, reads the last five turns before it, the
+customer's message and the answer - never what the searches found - and finds what the business's information lacked, where the answer had
+no details, stayed vague or answered only part: each a `question` and `what_to_add`, saved under the agent; see
+**Knowledge gaps**. `io` nodes
 stay out of the edges, as they receive events and send messages on their own channels. Tool nodes join a graph
 once they can run; a chat model searches the knowledge base itself, with `rag_search`.
 
@@ -162,6 +170,12 @@ with their merged config, compiles them into a LangGraph graph, and keeps it for
 copied into the project first; the agent is `active`, `created_by` the account. The body may also give the
 agent a `description`, and `nodes`, the credentials its nodes are formed with:
 `[{"nodeId": "<a node of the template>", "credentialId": "<a credential of the project>"}]`, each node once.
+It may also include a `metadata` object with `persona`, `businessName`, `serviceTone`, `primaryObjective`,
+`secondaryObjective`, and `marketResearchObjective`, stored on the agent and returned. A chat model's
+`system_prompt` is a base prompt: it names them in double braces - `{{persona}}`, `{{businessName}}` - with
+the agent's `{{name}}` and `{{description}}`, and as the agent is built each is replaced, by a regex, with the
+agent's own; one the agent has no text for is left empty, and logged. So one template's prompt is each of its
+agents' own.
 With any, the agent runs a copy of the template of its own, those nodes holding their `credential_id` (rule 2),
 so the template it was made from, and its other agents, are left as they were. The answer lists the nodes of the
 template the agent runs, each with its credential, if any. `POST
@@ -218,30 +232,64 @@ needs - DeepSeek's thinking mode refuses the forced tool call a pick is made wit
 
 An `agent_memory` document's id is `{agent_id}_{convo_id}`, so a conversation is one agent's alone.
 
+**Knowledge gaps.** A business seldom gives its agent all a customer asks. An `openai_knowledge_gap` node, put
+after the answering node - `guard -> support -> gaps -> history -> output` - runs once the reply has gone, so
+the customer never waits on it; a turned-away message never reaches it. Its prompt is the `knowledgeGap` role's
+in `systemPrompt.json` unless its config has a `system_prompt`; after it, the node is told what the business is -
+the agent's `businessName`, `name`, `description` and `primaryObjective`, each it has - since anything a customer
+of the business could fairly ask it counts, not only what it sells. Once the run ends, the gaps it found are saved
+beside the chat history, under the agent, in the conversation's document, by its id - merged in, each under an
+id of its own, so each turn's are added to those before:
+
+```json
+// agents/{agent_id}/conversations/{convo_id}
+{
+  "agent_id": "88f95300-7453-4609-b685-2c424cc181d5",
+  "project_id": "a7c3e2f1-9b4d-4e6a-8c2f-5d1b0e9a7f34",
+  "convo_id": "6b0e3c1a-2d4f-4b8e-9a7c-5e1f3d2b4a69",
+  "knowledge_gaps": {
+    "0f6c1d2e-8a4b-4c7d-9e3f-5b2a1c0d9e8f": {
+      "question": "What time is check-in?",
+      "what_to_add": "The check-in and check-out times for each package.",
+      "created_at": "2026-11-25T09:00:05Z"
+    }
+  },
+  "updated_at": "2026-11-25T09:00:05Z"
+}
+```
+
+A turn with no gaps, or a query of no conversation, saves none. A check that fails, or a save Firestore refuses,
+is logged; the chat history is saved all the same.
+
 **Inbound webhook.** An agent's webhook is its query URL, the provider named - one URL for every provider, so
 none is made for a trigger:
 
 ```
-POST /agents/{projectId}/{agentId}/query?provider=whatsapp   the provider's event
+POST /agents/{projectId}/{agentId}/query?channel=whatsapp   the provider's event
+POST /agents/{projectId}/{agentId}/query?channel=line
 ```
 
-The provider's check of the webhook - WhatsApp's `GET` with `hub.challenge` - is not answered for now: GitHub
-issue #15.
+A provider's check of the webhook - WhatsApp's `GET` with `hub.challenge`, LINE's "Verify" - is answered by
+another server, not this one. A LINE Verify reaching this one is a signed event of no events, taken as any event
+is: `200`, no messages.
 
 1. Build the agent (or use the one kept); it must belong to `projectId`, be `active` and not deleted.
 2. Find its io nodes of the provider: the nodes an enabled trigger points to, whose node type's `handler` is the
    provider's. None - or no agent - is `404 Page not found.`, alike.
 3. Build each with its merged config, its secrets in its `Credential`, and hand it the call: the node does all
    the provider's own work. A `whatsapp` node checks an event's `X-Hub-Signature-256` with its `app_secret`, and
-   reads the text messages sent to its `phone_number_id`. A call failing every node's check is `403`.
+   reads the text messages sent to its `phone_number_id`. A `line` node checks an event's `X-Line-Signature`
+   with its `channel_secret`, and reads the text messages users send the account one to one. A call failing
+   every node's check is `403`.
 4. Acknowledge an event with `200 {"status": "accepted", "messages": n}` at once; the agent answers each message
    in the background, in its sender's conversation with that node, and the node sends the answer back
-   (`access_token`, Graph API `api_version`).
+   (`access_token`, Graph API `api_version`); a `line` node replies with the message's reply token
+   (`channel_access_token`), free of the account's message quota, good for about a minute.
 
 The URL is not a secret; the signature check is the authentication. For now a `whatsapp` node keeps its
 secrets - `access_token`, `app_secret`, `verify_token` - in its config, moved into its credential as it is
-built, and never logged; they move to `credentials` once that collection is built. LINE and email are nodes of
-their own, on the same URL.
+built, and never logged, as a `line` node keeps `channel_secret` and `channel_access_token`; they move to
+`credentials` once that collection is built. Email is a node of its own, on the same URL.
 
 **Cron.** One scheduler job per `schedule` trigger calls the same URL on the node's `config.cron`.
 

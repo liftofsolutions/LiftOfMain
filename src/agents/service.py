@@ -38,13 +38,13 @@ one that names none is of no conversation. An agent the project does not
 have is answered as not found, one that cannot run - paused, say - as a
 conflict.
 
-A provider - WhatsApp - reaches an agent at its query URL too, naming
-itself: `receiveProviderEvent` takes its event, answered in the
+A provider - WhatsApp, LINE - reaches an agent at its query URL too,
+naming itself: `receiveProviderEvent` takes its event, answered in the
 background and sent back by the agent's io node of it, as
 `providerEvents` does. An agent with no enabled trigger of the provider,
 or none at all, is PAGE_NOT_FOUND; a call that fails the node's check,
-forbidden. The provider's check of the webhook is not answered for now:
-GitHub issue #15.
+forbidden. A provider's check of the webhook is answered by another
+server.
 
 Errors are returned, never raised: `{"error": message, "errorKind":
 kind}`, logged, with `errorKind` one of the `ERROR_*` constants for the
@@ -111,11 +111,12 @@ async def configureAgent(
     templateId: str,
     description: str | None = None,
     nodeCredentials: dict[str, str] | None = None,
+    metadata: dict | None = None,
 ) -> dict:
     """A new agent of `projectId`, named `name`, running the template
     `templateId`, made by `accountUuid`, a member of the project; with
-    its `description`, and `nodeCredentials` - credential ids by node
-    id - the credentials its nodes are formed with.
+    its `description` and metadata, and `nodeCredentials` - credential
+    ids by node id - the credentials its nodes are formed with.
 
     A premade platform template is copied into the project, under a new
     id, and the agent runs the copy; so is a template whose nodes are
@@ -167,6 +168,7 @@ async def configureAgent(
         "template_id": templateId,
         "name": name,
         **({} if description is None else {"description": description}),
+        **({} if metadata is None else {"metadata": metadata}),
         "status": AGENT_STATUS_ACTIVE,
         "created_by": accountUuid,
         "created_at": now,
@@ -181,6 +183,7 @@ async def configureAgent(
         "templateId": templateId,
         "name": name,
         "description": description,
+        **({} if metadata is None else {"metadata": metadata}),
         "status": AGENT_STATUS_ACTIVE,
         "nodes": [
             {

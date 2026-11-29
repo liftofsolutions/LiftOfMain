@@ -70,5 +70,35 @@
         "- Be clear and concise. Use lists or steps when they help."
       ]
     }
+  },
+  "knowledgeGap": {
+    "default": {
+      "default": [
+        "You review one turn of a customer chat, for the business it is for.",
+        "A customer may ask anything: what the business offers, its prices,",
+        "policies, times, place, people, or anything else a customer of it",
+        "could fairly expect it to answer - directions, what to bring,",
+        "payment, access, the weather there, what is nearby. All of it is",
+        "related to the business. Judge that by what you are told of the",
+        "business below.",
+        "You read the conversation before this turn, if any, then the",
+        "customer's message and the answer the business's agent gave, from",
+        "the business's own information - a short reply follows on from what",
+        "came before. Judge the answer: find",
+        "each thing related to the business the customer asked for, or",
+        "needed, that the answer did not give - it said it did not know, or",
+        "had no details, stayed vague, guessed, sent them elsewhere, answered",
+        "politely around it, or answered only part of what was asked. Each",
+        "is something the business's information lacks.",
+        "For each, give:",
+        "- question: what the customer wanted to know, as one clear question.",
+        "- whatToAdd: what the business should add to its information to",
+        "  answer it - specific, in a sentence or two.",
+        "No gap: a greeting, thanks, small talk, a request that has nothing",
+        "to do with the business - homework, code, another business - or a",
+        "question the answer did answer. Give no gaps when it answered all",
+        "that was asked."
+      ]
+    }
   }
 }

@@ -40,11 +40,14 @@ the chat model node, LangGraph and the service.
 6. Conversations: a query of none keeps nothing; a conversation's first
    query starts its chat history empty, and the history a run ends with
    is saved, to Firestore and memoryDb, so the next query reads it from
-   memoryDb - or Firestore, once it is dropped. Nodes - `ScriptedNode`s
-   here - read the history and change it, whole or in place; a run that
-   fails saves nothing and leaves the cached history as it was, and a
-   conversation is one agent's alone. Each node keeps its details for
-   the run under its id.
+   memoryDb - or Firestore, once it is dropped. The cache is written
+   before Firestore, so the next query reads the last turn while
+   Firestore still saves it, and a save Firestore refuses leaves the
+   cache a turn ahead until the next save. Nodes - `ScriptedNode`s here
+   - read the history, once loaded, and change it, whole or in place; a
+   run that fails saves nothing and leaves the cached history as it
+   was, and a conversation is one agent's alone. Each node keeps its
+   details for the run under its id.
 7. Service: anyone gets the agent's answer, in a conversation or none -
    no account, and no project record, is read - agent errors come back
    as error kinds, and every answer fits the route's response model.
@@ -84,12 +87,14 @@ from agents.agentStore import (
 )
 from agents.model import QueryAgentResponse
 from agents.nodeManager import NodeManager
+from agents.nodes.channelFormat import WEB, formatOf
 from agents.nodes import (
     INPUT_NODE_ID,
     NODE_CLASSES,
     OUTPUT_ABOUT,
     OUTPUT_NODE_ID,
     NodeBase,
+    awaitChatHistory,
 )
 from config import ServerConfig
 from DbAdapters import Document
@@ -119,6 +124,19 @@ DELETED_AT = datetime(2026, 10, 10, tzinfo=timezone.utc)
 QUESTION = "Do you deliver to Pune?"
 ANSWER = "Yes, we deliver to Pune in 2-3 business days."
 SYSTEM_PROMPT = "You are Acme's sales assistant. Answer briefly."
+
+
+def mergedFields(stored: dict, fields: dict) -> dict:
+    """`fields` merged into `stored`, as Firestore merges a write: a map
+    into the map it meets, key by key; anything else replacing it."""
+    merged = dict(stored)
+    for key, value in fields.items():
+        current = merged.get(key)
+        if isinstance(current, dict) and isinstance(value, dict):
+            merged[key] = mergedFields(current, value)
+        else:
+            merged[key] = value
+    return merged
 
 
 class FakeFirestore:
@@ -152,10 +170,16 @@ class FakeFirestore:
         self, collection: str, document: Document, *, merge: bool = False
     ) -> None:
         """Store a copy of `document`'s fields under its id, replacing what
-        is there - after a wait, as a real write waits on the network."""
+        is there - or, with `merge`, merged into it, maps within maps, as
+        Firestore merges - after a wait, as a real write waits on the
+        network."""
         self.writes.append((collection, document.id))
         await asyncio.sleep(0)
-        self.records[collection][document.id] = copy.deepcopy(document.data)
+        fields = copy.deepcopy(document.data)
+        stored = self.records[collection].get(document.id)
+        if merge and stored is not None:
+            fields = mergedFields(stored, fields)
+        self.records[collection][document.id] = fields
 
     async def applyAtomically(self, operations: list) -> None:
         """Store a copy of each write's fields, all at once, keeping them
@@ -233,7 +257,9 @@ class ScriptedNode(NodeBase):
         self.seen: list[dict] = []
 
     async def __call__(self, state: dict) -> dict:
-        """Keep the state, count in the history, and return the update."""
+        """Keep the state, once its chat history is loaded, count in the
+        history, and return the update."""
+        await awaitChatHistory()
         self.seen.append(copy.deepcopy(state))
         chatHistory = state["chatHistory"]
         for key in self.config.get("count", []):
@@ -769,6 +795,12 @@ def runGraph(
     return reply.answer, models
 
 
+def onWeb(prompt: str) -> str:
+    """`prompt` as a chat model is sent it in a run on the web: how
+    the web shows a reply after it."""
+    return f"{prompt}\n\n{formatOf(WEB)}"
+
+
 def contentsOf(messages: list) -> list[str]:
     """The content of each of `messages`."""
     return [message.content for message in messages]
@@ -863,6 +895,7 @@ class TestLoading:
             "temperature": 0.3,
             "max_tokens": 1024,
             "system_prompt": SYSTEM_PROMPT,
+            "agent": {"name": "Acme Sales Bot"},
         }
         edges = agent.graph.get_graph().edges
         assert {(edge.source, edge.target) for edge in edges} == {
@@ -954,7 +987,7 @@ class TestGraphs:
         assert answer == ANSWER
         [replySent] = models["reply"].received
         assert contentsOf(replySent) == [
-            "You are reply.",
+            onWeb("You are reply."),
             QUESTION,
             "A draft.",
             "A review.",
@@ -1064,7 +1097,7 @@ class TestGraphs:
         assert answer == ANSWER
         [secondSent] = models["second"].received
         assert contentsOf(secondSent) == [
-            "You are second.",
+            onWeb("You are second."),
             QUESTION,
             "A first review.",
         ]
@@ -1317,7 +1350,7 @@ class TestQueries:
         [model] = builtModels
         [sent] = model.received
         assert [(type(message), message.content) for message in sent] == [
-            (SystemMessage, SYSTEM_PROMPT),
+            (SystemMessage, onWeb(SYSTEM_PROMPT)),
             (HumanMessage, QUESTION),
         ]
 
@@ -1525,13 +1558,14 @@ class TestConvos:
         cached = memoryDb.getRecord(AGENT_MEMORY, chatHistoryId)
         assert cached["chat_history"] == {"questions": 1}
 
-    def testSaveFirestoreRefusesLeavesTheCachedChatHistory(
+    def testSaveFirestoreRefusesIsLoggedAndTheCacheKeepsTheTurn(
         self, scriptedManager, firestore, memoryDb, monkeypatch, caplog
     ):
         putScriptedTemplate(
             firestore, buildScriptedNode("notes", count=["questions"])
         )
         askInConvo(scriptedManager, QUESTION)
+        upsertDocument = firestore.upsertDocument
 
         async def refuseTheWrite(*arguments, **keywords) -> None:
             raise ConnectionError("Firestore is out of reach.")
@@ -1543,10 +1577,59 @@ class TestConvos:
 
         # The answer was given before the save; the failure is logged.
         assert reply.answer == ANSWER
-        assert "then failed; its chat history is not saved" in caplog.text
+        assert "is cached, but Firestore did not save it" in caplog.text
         assert "Firestore is out of reach." in caplog.text
-        cached = memoryDb.getRecord(AGENT_MEMORY, chatHistoryIdOf(CONVO_ID))
-        assert cached["chat_history"] == {"questions": 1}
+        chatHistoryId = chatHistoryIdOf(CONVO_ID)
+        cached = memoryDb.getRecord(AGENT_MEMORY, chatHistoryId)
+        assert cached["chat_history"] == {"questions": 2}
+        assert storedChatHistory(firestore, CONVO_ID)["chat_history"] == {
+            "questions": 1
+        }
+
+        monkeypatch.setattr(firestore, "upsertDocument", upsertDocument)
+        askInConvo(scriptedManager, "And then?")
+
+        # The next save writes the whole history.
+        assert storedChatHistory(firestore, CONVO_ID)["chat_history"] == {
+            "questions": 3
+        }
+
+    def testNextQueryReadsTheLastTurnWhileFirestoreSavesIt(
+        self, scriptedManager, firestore, memoryDb, monkeypatch
+    ):
+        putScriptedTemplate(
+            firestore, buildScriptedNode("notes", count=["questions"])
+        )
+        saving = gateWrites(firestore, monkeypatch)
+        chatHistoryId = chatHistoryIdOf(CONVO_ID)
+
+        async def askTwiceWhileSaving() -> tuple:
+            first = await AgentManager.query(
+                scriptedManager, PROJECT_ID, AGENT_ID, QUESTION, CONVO_ID
+            )
+            # The first run's turn is cached as its run ends, while
+            # Firestore is still held.
+            while memoryDb.getRecord(AGENT_MEMORY, chatHistoryId) is None:
+                await asyncio.sleep(0)
+            second = await AgentManager.query(
+                scriptedManager, PROJECT_ID, AGENT_ID, "And?", CONVO_ID
+            )
+            savedMeanwhile = storedChatHistory(firestore, CONVO_ID)
+            saving.set()
+            await scriptedManager.settle()
+            return first, second, savedMeanwhile
+
+        first, second, savedMeanwhile = runWithin(askTwiceWhileSaving())
+
+        assert (first.answer, second.answer) == (ANSWER, ANSWER)
+        assert savedMeanwhile is None
+        [notes, _] = scriptedManager.agents[AGENT_ID].nodes
+        assert notes.seen[1]["chatHistory"] == {"questions": 1}
+        # Read from Firestore once: before the first answer, when there
+        # was none.
+        assert firestore.reads.count((AGENT_MEMORY, chatHistoryId)) == 1
+        saved = storedChatHistory(firestore, CONVO_ID)
+        assert saved["chat_history"] == {"questions": 2}
 
     def testReplyIsGivenBeforeTheChatHistoryIsSaved(
         self, scriptedManager, firestore, monkeypatch

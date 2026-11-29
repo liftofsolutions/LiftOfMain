@@ -20,8 +20,14 @@ config picks:
 * `model` - one of its provider's models in `configLLM.json`. Any other
   raises `KeyError` as the node is reserved, so no node type can run a
   model not listed there.
-* `system_prompt` - optional; the `chatAgent` prompt in
-  `systemPrompt.json` when it is not set.
+* `system_prompt` - optional; its class's `role` prompt in
+  `systemPrompt.json` - `chatAgent` - when it is not set. Either is
+  a base prompt:
+  it may name the agent's details in double braces - `{{persona}}`,
+  `{{businessName}}`, `{{name}}` - each filled in, as the node is
+  configured, with the agent's own, which the agent hands the node
+  in `agent`; see `agents.nodes.promptTemplate`. One the agent has
+  no text for is left empty, and logged.
 * `temperature`, `max_tokens` - optional; they replace the model's own
   settings from `configLLM.json`. OpenAI's gpt-5 models take only their
   default temperature, so LangChain drops any other. A reasoning model
@@ -42,8 +48,14 @@ config picks:
 
 Nothing else in the config reaches the model's settings: a `base_url`,
 say, would send the platform's key somewhere else. A call sends the
-system prompt, then the conversation's chat history - its summary after
-the prompt, its messages next, as `chatHistoryNode` keeps them - then
+system prompt - how the run's `channel` shows a reply after it, its
+`formatOf`, so a reply is Markdown on the web and WhatsApp's own on
+WhatsApp, and may offer options to tap where the channel sends them;
+see `agents.nodes.channelFormat`; told only to a node whose reply may
+reach the customer, not one picking among nodes it hands on to, a
+reviewer - then the conversation's chat history
+- its summary after the prompt, its messages next, as `chatHistoryNode`
+keeps them - then
 every message in the state; it adds the model's answer to `messages`,
 and keeps it as the run's `answer`, until a node answers after it.
 
@@ -56,10 +68,13 @@ rounds is asked to answer with what it has.
 `choose` sends the same, for a node with several edges out, and has the
 model answer as structured output, in the shape `nextStepOf` gives: its
 answer, and the id of the node the conversation goes on to, out of the
-choices it is given - so it can pick none but those. A graph runs such a
-node as a `ChoosingNode`, which adds the answer to `messages` - not as
-the run's answer: a picking node steers the run, as a reviewer saying
-what to change does - and sends the run on to the node picked. It counts
+choices it is given - so it can pick none but those. It hands back the
+messages the node adds - the answer; a guard's search too, see
+`agents.nodes.guardNode`, whose class `searchesWhilePicking` - and the
+pick. A graph runs such a node as a `ChoosingNode`, which adds them to
+`messages` - not as the run's answer: a picking node steers the run, as
+a reviewer saying what to change does - and sends the run on to the
+node picked. It counts
 its picks in its `nodeDetails`, `{"picks": {nodeId: count}}`, and offers
 its model no node it has picked as often as its `pick_limits` say; with
 one node left to pick, the model is not asked, and the run goes on
@@ -67,6 +82,7 @@ there - a reviewer that has sent a reply back as often as it may passes
 the next one unread.
 """
 
+import logging
 import math
 from typing import ClassVar, Literal
 
@@ -79,11 +95,16 @@ from langchain_core.messages import (
 from langgraph.types import Command
 from pydantic import BaseModel, Field, create_model
 
+from agents.nodes.channelFormat import formatOf
 from agents.nodes.chatHistoryNode import historyMessagesOf, summaryOf
 from agents.nodes.credential import Credential
 from agents.nodes.nodeBase import NodeBase
+from agents.nodes.promptTemplate import AGENT_DETAILS, fillPrompt
+from agents.nodes.specialNodes import OUTPUT_NODE_ID, awaitChatHistory
 from documentProcessing.service import searchRag
 from LLM import ChatModel, buildChatModel
+
+LOGGER = logging.getLogger(__name__)
 
 # The role whose system prompt is used when a node's config has none.
 DEFAULT_ROLE = "chatAgent"
@@ -157,19 +178,28 @@ class ChatModelNode(NodeBase):
     # The config key of how much its models reason, as LangChain names
     # the setting; none, for a provider whose nodes do not set it.
     reasoningSetting: ClassVar[str | None] = None
+    # Whether it searches its rag as it picks where the run goes, as a
+    # guard does: a node that picks searches no rag, but such a node.
+    searchesWhilePicking: ClassVar[bool] = False
+    # The role in `systemPrompt.json` whose prompt it sends when its
+    # config has none.
+    role: ClassVar[str] = DEFAULT_ROLE
 
     def __init__(self, nodeId: str, name: str) -> None:
         """The template node `nodeId`, named `name`, with no chat model
         until it is configured."""
         super().__init__(nodeId, name)
         self.chatModel: ChatModel | None = None
+        # Its system prompt, filled in with the agent's details.
+        self.systemPrompt: str | None = None
 
     def configure(
         self,
         credential: Credential | None = None,
         config: dict | None = None,
     ) -> None:
-        """Take the config, then build the chat model it picks.
+        """Take the config, build the chat model it picks, and fill
+        its system prompt in with the agent's details.
 
         Raises:
             KeyError: If the config names no model, or one `configLLM.json`
@@ -183,8 +213,27 @@ class ChatModelNode(NodeBase):
         }
         overrides.update(self.reasoningOverrides())
         self.chatModel = buildChatModel(
-            DEFAULT_ROLE, self.provider, self.config["model"], overrides
+            self.role, self.provider, self.config["model"], overrides
         )
+        self.systemPrompt = self.filledPrompt(
+            self.config.get("system_prompt") or self.chatModel.systemPrompt
+        )
+
+    def filledPrompt(self, prompt: str) -> str:
+        """`prompt`, its placeholders filled in with the agent's
+        details, as the config holds them; one the agent has no text
+        for left empty, and logged."""
+        filled, missing = fillPrompt(
+            prompt, self.config.get(AGENT_DETAILS, {})
+        )
+        if missing:
+            LOGGER.warning(
+                "The prompt of node %r names %s, which its agent has "
+                "no text for: left empty.",
+                self.name,
+                ", ".join(missing),
+            )
+        return filled
 
     def reasoningOverrides(self) -> dict:
         """The model's settings for how much it reasons, as the config
@@ -194,15 +243,17 @@ class ChatModelNode(NodeBase):
         return {self.reasoningSetting: self.config[self.reasoningSetting]}
 
     def deconfigure(self) -> None:
-        """Delete the chat model, then the credential and config."""
+        """Delete the chat model and its prompt, then the credential
+        and config."""
         self.chatModel = None
+        self.systemPrompt = None
         super().deconfigure()
 
     async def __call__(self, state: dict) -> dict:
         """Add the model's answer to the conversation in `messages` - its
         searches before it, if it has a rag - and keep it as the run's
         answer."""
-        messages = self._messagesFor(state)
+        messages = await self._messagesFor(state)
         if self.config.get("rag"):
             added = await self._answerWithSearches(messages)
         else:
@@ -245,26 +296,36 @@ class ChatModelNode(NodeBase):
 
     async def choose(
         self, state: dict, choices: dict[str, str]
-    ) -> tuple[AIMessage, str]:
-        """The model's answer to the conversation, and the id of the one of
-        `choices` it picks for the conversation to go on to.
+    ) -> tuple[list[BaseMessage], str]:
+        """The messages the node adds - the model's answer to the
+        conversation - and the id of the one of `choices` it picks for
+        the conversation to go on to.
 
         `choices` holds the ids of the nodes it may pick, each with what
         the model reads of it.
         """
+        # Its answer reaches the customer only if it may pick the output
+        # node - a guard turning a message away - not a reviewer's note.
+        toCustomer = OUTPUT_NODE_ID in choices
         nextStep = await self.chatModel.llm.with_structured_output(
             nextStepOf(choices)
-        ).ainvoke(self._messagesFor(state))
-        return AIMessage(nextStep.message), nextStep.next
+        ).ainvoke(await self._messagesFor(state, toCustomer))
+        return [AIMessage(nextStep.message)], nextStep.next
 
-    def _messagesFor(self, state: dict) -> list[BaseMessage]:
-        """What the model is sent: the system prompt, the summary of the
-        conversation's chat history, its messages, then every message in
-        `state`."""
+    async def _messagesFor(
+        self, state: dict, toCustomer: bool = True
+    ) -> list[BaseMessage]:
+        """What the model is sent: the system prompt - how the run's
+        channel shows a reply after it, if the reply may reach the
+        customer - the summary of the conversation's chat history, its
+        messages, then every message in `state` - once the history is
+        loaded."""
+        await awaitChatHistory()
         chatHistory = state.get("chatHistory", {})
-        systemPrompt = (
-            self.config.get("system_prompt") or self.chatModel.systemPrompt
-        )
+        systemPrompt = self.systemPrompt
+        channelFormat = formatOf(state.get("channel")) if toCustomer else ""
+        if channelFormat:
+            systemPrompt = f"{systemPrompt}\n\n{channelFormat}"
         summary = summaryOf(chatHistory)
         if summary:
             systemPrompt = f"{systemPrompt}\n\n{SUMMARY_ABOUT}\n{summary}"
@@ -337,10 +398,10 @@ class ChoosingNode:
         self.choices = choices
 
     async def __call__(self, state: dict) -> Command:
-        """The node's answer added to the conversation, the pick counted,
-        and the run sent on to the node it picked: one of those it has
-        picked fewer times than its limits say. With one of them left,
-        the node is not asked: the run goes on there."""
+        """The node's messages added to the conversation, the pick
+        counted, and the run sent on to the node it picked: one of those
+        it has picked fewer times than its limits say. With one of them
+        left, the node is not asked: the run goes on there."""
         picks = state["nodeDetails"].get(self.nodeId, {}).get("picks", {})
         limits = self.node.config.get(PICK_LIMITS, {})
         choices = {
@@ -352,8 +413,8 @@ class ChoosingNode:
         if len(choices) == 1:
             [nextNodeId] = choices
         else:
-            answer, nextNodeId = await self.node.choose(state, choices)
-            update["messages"] = [answer]
+            added, nextNodeId = await self.node.choose(state, choices)
+            update["messages"] = added
         picks = {**picks, nextNodeId: picks.get(nextNodeId, 0) + 1}
         update["nodeDetails"] = {self.nodeId: {"picks": picks}}
         return Command(goto=nextNodeId, update=update)

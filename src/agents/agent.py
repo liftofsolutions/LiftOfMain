@@ -7,9 +7,10 @@ template wires them into, which answers its queries.
     del agent    # destroyed with its nodes, once nothing holds it
 
 An `Agent` holds who it is - agentId, name, projectId and templateId,
-from its record in `agents`, and its knowledge base, the record's
-`rag_id` when `rag_enabled` - and the node manager it reserves its nodes
-from. `build` readies it to run, once:
+from its record in `agents`, its description and metadata, and its
+knowledge base, the record's `rag_id` when `rag_enabled` - and the
+node manager it reserves its nodes from. `build` readies it to run,
+once:
 
 1. It fetches its template from `agent_templates`, and parses the graph
    in it - below - checking all of it before anything is reserved.
@@ -21,6 +22,10 @@ from. `build` readies it to run, once:
    key, which the node manager's chat model nodes hold. A node whose
    config has `rag_search` is handed the agent's rag, in `rag`, to
    search: so two agents of one template may each search their own.
+   Every node is handed the agent's details, `detailsOf`, in `agent`
+   - never a template's own - and a chat model fills the placeholders
+   of its base prompt with them: `{{persona}}` becomes the agent's.
+   A copy, not the agent, so no node holds it alive.
 4. It builds the LangGraph graph of them, wired as the template says,
    and keeps it compiled, in `graph`.
 
@@ -51,22 +56,29 @@ Its life
 What nodes keep
 ---------------
 
-Nodes keep two things in the run's state, each as they will:
+Nodes keep three things in the run's state, each as they will:
 
 * `chatHistory` - what is remembered of the conversation, a plain dict.
-  A query names its conversation by a `convoId`, and the run comes in
-  with a copy of its chat history - empty, the first time - which nodes
-  read and change, returning `{"chatHistory": ...}` whole, or changing
-  it in place. Once the run is answered, the history it ends with is
-  saved, and `agentStore` caches it, so the next query reads it from
-  memoryDb, not Firestore; a run that fails saves nothing. A query with
-  no `convoId` - a cron agent's report, say - is of no conversation: its
-  history starts empty, and is not saved.
+  A query names its conversation by a `convoId`, and a copy of its chat
+  history - empty, the first time - loads into the run while it starts,
+  in parallel: a node reads it once `awaitChatHistory` has waited for
+  it, then reads and changes it, returning `{"chatHistory": ...}` whole,
+  or changing it in place. Once the run is answered, the history it ends
+  with is saved - to memoryDb's cache first, so the next query reads it
+  at once, then to Firestore - and a run that fails saves nothing. A
+  query with no `convoId` - a cron agent's report, say - is of no
+  conversation: its history starts empty, and is not saved.
 * `nodeDetails` - each node's own data for the run, under its id,
   `state["nodeDetails"][nodeId]`, which a node changes by returning
   `{"nodeDetails": {nodeId: {key: value}}}`, merged into what is there.
   They start empty each run, and are not saved. A node picking where
   the run goes next counts its picks there, `{"picks": {nodeId: n}}`.
+* `knowledgeGaps` - what the business's information lacked to answer
+  the turn, each `{"question", "what_to_add"}`, as a knowledge gap
+  node finds them: added to, never replaced. Once the run is
+  answered, they are saved under the agent, in the conversation's
+  document, as the chat history is saved - at once, each logged if
+  Firestore refuses it; a query of no conversation saves neither.
 
 A `chat_history` node keeps the conversation in `chatHistory`, in the
 shape every chat model node reads - its summary, and its messages - and
@@ -144,13 +156,15 @@ What cannot run is refused as it is built, with no node left reserved:
   node does yet, a name that is not a slug, a model `configLLM.json`
   does not list; a node searches a rag, and the agent has none; or a
   node has several edges out but cannot pick - it is no chat model node,
-  or it searches a rag - or its pick limits are not counts, name a node
-  it has no edge to, or limit every node it goes on to.
+  or it searches a rag and is no guard, which searches as it picks - or
+  its pick limits are not counts, name a node it has no edge to, or
+  limit every node it goes on to.
 """
 
 import asyncio
 import copy
 import logging
+import operator
 from typing import Annotated, NamedTuple
 
 from langgraph.errors import GraphRecursionError
@@ -163,6 +177,7 @@ from agents.nodes import (
     INPUT_NODE_ID,
     OUTPUT_ABOUT,
     OUTPUT_NODE_ID,
+    RUN_CHAT_HISTORY,
     RUN_REPLY,
     SPECIAL_NODE_IDS,
     AfterReplyNode,
@@ -172,7 +187,9 @@ from agents.nodes import (
     NodeBase,
     OutputNode,
 )
+from agents.nodes.channelFormat import WEB
 from agents.nodes.chatModelNode import PICK_LIMITS
+from agents.nodes.promptTemplate import AGENT_DETAILS
 from LLM import USAGE_LOG
 
 LOGGER = logging.getLogger(__name__)
@@ -197,11 +214,13 @@ class AgentNotRunnableError(RuntimeError):
 
 
 class Reply(NamedTuple):
-    """An agent's answer, and the id of the conversation it was given in,
-    if any."""
+    """An agent's answer, the id of the conversation it was given in,
+    if any, and the options it offers to tap - its channel's output
+    node sends them as buttons."""
 
     answer: str
     convoId: str | None
+    options: tuple[str, ...] = ()
 
 
 def mergeNodeDetails(
@@ -221,6 +240,9 @@ class AgentState(MessagesState):
     chat history and each node's details."""
 
     inputMessage: str
+    # The channel the message came in on, and the answer is read on:
+    # web, or a provider's - see `agents.nodes.channelFormat`.
+    channel: str
     # The last reply of a node that answers; once the run goes out, its
     # answer.
     answer: str
@@ -229,6 +251,9 @@ class AgentState(MessagesState):
     chatHistory: dict
     # Each node's own details for the run, by its id; not saved.
     nodeDetails: Annotated[dict[str, dict], mergeNodeDetails]
+    # What the business's information lacked to answer the turn, as
+    # nodes find it: added to; saved after the run.
+    knowledgeGaps: Annotated[list[dict], operator.add]
 
 
 def mergeConfig(base: dict, override: dict) -> dict:
@@ -373,7 +398,7 @@ def checkPicks(node: NodeBase, targets: list[str]) -> None:
             every node it goes on to, so a run could find no way on; or
             it has several edges out but is no chat model node, which
             picks, or it searches a rag, which a node that picks does
-            not.
+            not - but a guard, whose class `searchesWhilePicking`.
     """
     name = node.name
     limits = node.config.get(PICK_LIMITS, {})
@@ -401,7 +426,11 @@ def checkPicks(node: NodeBase, targets: list[str]) -> None:
             f"Node {name!r} has several edges out, but no model to pick "
             "one with."
         )
-    if len(targets) > 1 and node.config.get("rag"):
+    if (
+        len(targets) > 1
+        and node.config.get("rag")
+        and not node.searchesWhilePicking
+    ):
         raise AgentNotRunnableError(
             f"Node {name!r} has several edges out, so it picks where a run "
             "goes, and a node that picks does not search a rag."
@@ -456,15 +485,20 @@ class Agent:
         templateId: str,
         nodeManager: NodeManager,
         ragId: str | None = None,
+        description: str | None = None,
+        metadata: dict | None = None,
     ) -> None:
         """An agent not built yet: who it is, the node manager it reserves
-        its nodes from, and the rag its nodes search, if it has one."""
+        its nodes from, the rag its nodes search, if it has one, and
+        what it is for and like: its description and metadata."""
         self.agentId = agentId
         self.name = name
         self.projectId = projectId
         self.templateId = templateId
         self.nodeManager = nodeManager
         self.ragId = ragId
+        self.description = description
+        self.metadata = dict(metadata or {})
         # Its reserved nodes, and the graph built of them.
         self.nodes: list[NodeBase] = []
         self.graph: CompiledStateGraph | None = None
@@ -520,22 +554,45 @@ class Agent:
         self.triggerIds = availableTriggersOf(template)
         LOGGER.info("Built %s.", self)
 
+    def detailsOf(self) -> dict[str, str]:
+        """What its nodes' prompts may name of the agent, by key: each
+        text of its metadata - `persona`, `businessName` and the rest -
+        then its own `name` and `description`."""
+        details = {
+            key: value
+            for key, value in self.metadata.items()
+            if isinstance(value, str)
+        }
+        details["name"] = self.name
+        if self.description:
+            details["description"] = self.description
+        return details
+
     def isTriggerAvailable(self, triggerId: str) -> bool:
         """Whether the trigger `triggerId` can start the agent: its
         template has it, enabled, on one of its nodes."""
         return triggerId in self.triggerIds
 
-    async def query(self, message: str, convoId: str | None = None) -> Reply:
+    async def query(
+        self,
+        message: str,
+        convoId: str | None = None,
+        channel: str = WEB,
+    ) -> Reply:
         """The agent's answer to `message`, in the conversation `convoId`
-        if one is named, and that id: given as soon as the run has it.
+        if one is named, and that id: given as soon as the run has it,
+        written for `channel`, the one it came in on, with any options
+        it offers.
 
-        The run comes in with a copy of the conversation's chat history -
-        empty, the first time, or with no conversation. It goes on in a
-        task of its own, and replies at its first after-reply node, or its
-        output node: the rest of it - keeping the history, summarising it
-        - and saving the history it ends with, if a conversation is named,
-        happen after the answer is handed back. A failure then is logged,
-        and nothing is saved.
+        The run starts at once, in a task of its own, and the
+        conversation's chat history - a copy, empty the first time, or
+        with no conversation - loads into it meanwhile: a node waits for
+        it only as it reads it, so a guard's search of the rag goes on
+        while it loads. The run replies at its first after-reply node, or
+        its output node: the rest of it - keeping the history, summarising
+        it - and saving the history it ends with, if a conversation is
+        named, happen after the answer is handed back. A failure then is
+        logged, and nothing is saved.
 
         Raises:
             AgentNotRunnableError: If the agent is not built;
@@ -547,38 +604,47 @@ class Agent:
             raise AgentNotRunnableError(
                 f"Agent {self.agentId!r} is not built."
             )
-        chatHistory = await self._chatHistoryOf(convoId)
         reply = asyncio.get_running_loop().create_future()
         run = asyncio.create_task(
-            self._runAndSave(message, chatHistory, convoId, reply)
+            self._runAndSave(message, convoId, reply, channel)
         )
         self.runs.add(run)
         run.add_done_callback(self.runs.discard)
         # Shielded: a query cancelled while it waits leaves the run to go
         # on, and save.
-        answer = await asyncio.shield(reply)
-        return Reply(answer, convoId)
+        answer, options = await asyncio.shield(reply)
+        return Reply(answer, convoId, tuple(options))
 
     async def _runAndSave(
         self,
         message: str,
-        chatHistory: dict,
         convoId: str | None,
         reply: asyncio.Future,
+        channel: str = WEB,
     ) -> None:
-        """Run the graph on `message`, giving `reply` its answer as the run
-        replies, then save the chat history it ends with, in the
+        """Run the graph on `message`, come in on `channel`, its chat
+        history loading meanwhile,
+        giving `reply` its answer as the run replies, then save the chat
+        history and the knowledge gaps it ends with, at once, in the
         conversation `convoId` if one is named.
 
-        A failure before the reply is the reply's; one after it is logged.
+        A failure before the reply is the reply's; one after it is logged,
+        and saves nothing. A save Firestore refuses is logged too: the
+        cache has the history already; the gaps are not kept.
         """
         RUN_REPLY.set(reply)
+        chatHistory: dict = {}
+        loading = None
+        if convoId is not None:
+            loading = asyncio.create_task(
+                self._loadChatHistory(convoId, chatHistory)
+            )
+        RUN_CHAT_HISTORY.set(loading)
         try:
-            state = await self._run(message, chatHistory)
-            if convoId is not None:
-                await agentStore.saveChatHistory(
-                    self.agentId, self.projectId, convoId, state["chatHistory"]
-                )
+            state = await self._run(message, chatHistory, channel)
+            if loading is not None:
+                # Loaded before it is saved, even if no node read it.
+                await loading
         except Exception as error:
             if not reply.done():
                 reply.set_exception(error)
@@ -589,9 +655,51 @@ class Agent:
                     self.agentId,
                     convoId,
                 )
+            return
         finally:
+            if loading is not None and not loading.done():
+                loading.cancel()
             if not reply.done():
                 reply.cancel()
+        if convoId is None:
+            return
+        await asyncio.gather(
+            self._saveChatHistory(convoId, state["chatHistory"]),
+            self._saveKnowledgeGaps(convoId, state["knowledgeGaps"]),
+        )
+
+    async def _saveChatHistory(self, convoId: str, chatHistory: dict) -> None:
+        """Save the conversation's chat history; a save Firestore
+        refuses is logged, as the cache has it already."""
+        try:
+            await agentStore.saveChatHistory(
+                self.agentId, self.projectId, convoId, chatHistory
+            )
+        except Exception:
+            LOGGER.exception(
+                "Agent %s's chat history of conversation %s is cached, but "
+                "Firestore did not save it; its next save writes it whole.",
+                self.agentId,
+                convoId,
+            )
+
+    async def _saveKnowledgeGaps(self, convoId: str, gaps: list[dict]) -> None:
+        """Save the turn's knowledge gaps in the conversation, if it has
+        any; a save Firestore refuses is logged, and they are not kept."""
+        if not gaps:
+            return
+        try:
+            await agentStore.saveKnowledgeGaps(
+                self.agentId, self.projectId, convoId, gaps
+            )
+        except Exception:
+            LOGGER.exception(
+                "Agent %s's %s knowledge gaps of conversation %s were not "
+                "saved: Firestore refused them.",
+                self.agentId,
+                len(gaps),
+                convoId,
+            )
 
     async def settle(self) -> None:
         """Wait until every run going on has ended: replied, its chat
@@ -606,9 +714,11 @@ class Agent:
         self.triggerIds.clear()
         LOGGER.debug("Destroyed agent %s.", self.agentId)
 
-    async def _run(self, message: str, chatHistory: dict) -> dict:
+    async def _run(
+        self, message: str, chatHistory: dict, channel: str = WEB
+    ) -> dict:
         """The state a run of the graph on `message` ends with, coming in
-        with `chatHistory`.
+        on `channel` with `chatHistory`.
 
         Raises:
             AgentNotRunnableError: If the run goes on past MAX_RUN_STEPS
@@ -618,8 +728,10 @@ class Agent:
             return await self.graph.ainvoke(
                 {
                     "inputMessage": message,
+                    "channel": channel,
                     "chatHistory": chatHistory,
                     "nodeDetails": {},
+                    "knowledgeGaps": [],
                 },
                 config={"callbacks": [USAGE_LOG]},
             )
@@ -629,14 +741,14 @@ class Agent:
                 f"steps without reaching {OUTPUT_NODE_ID!r}."
             ) from error
 
-    async def _chatHistoryOf(self, convoId: str | None) -> dict:
-        """A copy of the conversation's chat history, for the run's nodes
-        to change as they will - the cached one stays as it is until the
-        run is saved; empty, with no conversation, or a new one."""
-        if convoId is None:
-            return {}
-        chatHistory = await agentStore.fetchChatHistory(self.agentId, convoId)
-        return {} if chatHistory is None else copy.deepcopy(chatHistory)
+    async def _loadChatHistory(self, convoId: str, chatHistory: dict) -> None:
+        """Load a copy of the conversation's chat history into
+        `chatHistory`, in place - the run's, for its nodes to change as
+        they will, while the cached one stays as it is until the run is
+        saved; nothing, for a new conversation."""
+        stored = await agentStore.fetchChatHistory(self.agentId, convoId)
+        if stored is not None:
+            chatHistory.update(copy.deepcopy(stored))
 
     def _returnNodes(self) -> None:
         """Hand every node back to the node manager, which wipes its
@@ -686,8 +798,9 @@ class Agent:
 
     def _configOf(self, node: dict, nodeType: dict) -> dict:
         """The config the node runs with: its own, merged over its type's;
-        and, if it has `rag_search`, the agent's rag, in `rag`, as no
-        config but the agent's names it.
+        the agent's details, in AGENT_DETAILS; and, if it has
+        `rag_search`, the agent's rag, in `rag`: as no config but the
+        agent's names either.
 
         Raises:
             AgentNotRunnableError: If the node searches a rag, and the
@@ -695,6 +808,7 @@ class Agent:
         """
         config = mergeConfig(nodeType.get("config", {}), node.get("config", {}))
         config.pop("rag", None)
+        config[AGENT_DETAILS] = self.detailsOf()
         if config.get("rag_search"):
             if self.ragId is None:
                 raise AgentNotRunnableError(
@@ -749,6 +863,7 @@ async def loadAgent(
         raise AgentNotRunnableError(
             f"Agent {agentId!r} is {status}; only an active agent runs."
         )
+    metadata = record.get("metadata")
     agent = Agent(
         agentId,
         record["name"],
@@ -756,6 +871,8 @@ async def loadAgent(
         record["template_id"],
         nodeManager,
         record.get("rag_id") if record.get("rag_enabled") else None,
+        record.get("description"),
+        metadata if isinstance(metadata, dict) else None,
     )
     await agent.build()
     return agent

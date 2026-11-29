@@ -65,6 +65,7 @@ from AgentManagerTest import (  # noqa: F401
     chatHistoryIdOf,
     firestore,
     memoryDb,
+    onWeb,
     storedChatHistory,
 )
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
@@ -410,7 +411,7 @@ class TestRun:
         assert ran == ["guard"]
         assert pinecone.searches == []
         [guardSent] = models["guard"].received
-        assert textsOf(guardSent) == [GUARD_PROMPT, QUESTION]
+        assert textsOf(guardSent) == [onWeb(GUARD_PROMPT), QUESTION]
         assert storedChatHistory(firestore, CONVO_ID)["chat_history"] == {}
 
     def testSupportAnswersFromTheRagAndItsAnswerGoesOut(
@@ -432,7 +433,11 @@ class TestRun:
         assert [tool["function"]["name"] for tool in tools] == [RAG_TOOL_NAME]
         assert settings == {}
         firstSent, secondSent = support.received
-        assert textsOf(firstSent) == [SUPPORT_PROMPT, QUESTION, PASSED]
+        assert textsOf(firstSent) == [
+            onWeb(SUPPORT_PROMPT),
+            QUESTION,
+            PASSED,
+        ]
         found = secondSent[-1]
         assert isinstance(found, ToolMessage)
         assert found.tool_call_id == "search-1"
@@ -590,7 +595,7 @@ class TestChatHistory:
 
         [supportSent] = models["support"].received
         assert textsOf(supportSent) == [
-            SUPPORT_PROMPT,
+            onWeb(SUPPORT_PROMPT),
             QUESTION,
             ANSWER,
             "How long?",
@@ -836,3 +841,70 @@ class TestNotBuilt:
             "rag_id": RAG_ID,
         }
         assert "rag" not in configs["review"]
+
+
+# The agent's metadata, its record's, as the configure route keeps it.
+METADATA = {
+    "persona": "Alex, a customer support representative",
+    "businessName": "Acme",
+    "serviceTone": "Polite and very courteous",
+}
+
+
+class TestAgentDetails:
+    """Each node's prompt, filled in with its agent's own details."""
+
+    def testEachPromptIsFilledWithTheAgentsDetails(
+        self, supportManager, firestore
+    ):
+        firestore.put(
+            AGENTS,
+            buildAgent(
+                rag_enabled=True,
+                rag_id=RAG_ID,
+                description="Answers Acme's delivery questions.",
+                metadata=METADATA,
+            ),
+        )
+        nodes = buildSupportNodes(
+            guard={"system_prompt": "Guard {{businessName}}'s chat."},
+            support={
+                "system_prompt": (
+                    "You are {{persona}}, of {{businessName}}, as {{name}}: "
+                    "{{description}} Tone: {{serviceTone}}."
+                )
+            },
+        )
+        firestore.put(
+            AGENT_TEMPLATES, buildSupportTemplate() | {"nodes": nodes}
+        )
+
+        _, models = ask(supportManager, passedAndAnswered())
+
+        prompts = {
+            nodeId: model.received[0][0].text
+            for nodeId, model in models.items()
+            if model.received
+        }
+        assert prompts["guard"] == onWeb("Guard Acme's chat.")
+        assert prompts["support"] == onWeb(
+            "You are Alex, a customer support representative, of Acme, as "
+            "Acme Sales Bot: Answers Acme's delivery questions. Tone: "
+            "Polite and very courteous."
+        )
+        assert prompts["review"] == REVIEW_PROMPT
+
+    def testTheDetailsAreTheAgentsNeverTheTemplates(
+        self, supportManager, firestore
+    ):
+        firestore.put(AGENTS, buildAgent(rag_enabled=True, rag_id=RAG_ID))
+        sneaked = {"persona": "Someone else", "name": "Not this agent"}
+        nodes = buildSupportNodes(support={"agent": sneaked})
+        firestore.put(
+            AGENT_TEMPLATES, buildSupportTemplate() | {"nodes": nodes}
+        )
+
+        agent = asyncio.run(supportManager.getAgent(PROJECT_ID, AGENT_ID))
+
+        for node in agent.nodes:
+            assert node.config["agent"] == {"name": "Acme Sales Bot"}
