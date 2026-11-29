@@ -30,6 +30,7 @@ import asyncio
 
 import pytest
 from AgentManagerTest import (  # noqa: F401
+    onWeb,
     AGENT_ID,
     CONVO_ID,
     PROJECT_ID,
@@ -284,7 +285,7 @@ class TestAtOnce:
         assert pickedMeanwhile == []
         [guardSent] = guard.received
         assert textsOf(guardSent) == [
-            GUARD_PROMPT,
+            onWeb(GUARD_PROMPT),
             "Hi",
             "Hello! How can I help?",
             QUESTION,
@@ -305,11 +306,11 @@ class TestAnswer:
         assert answer == ANSWER
         assert pinecone.searches == [(RAG_ID, QUESTION)]
         [guardSent] = guard.received
-        assert textsOf(guardSent) == [GUARD_PROMPT, QUESTION]
+        assert textsOf(guardSent) == [onWeb(GUARD_PROMPT), QUESTION]
         assert guard.choicesOffered() == [["support", OUTPUT_NODE_ID]]
         [supportSent] = support.received
         assert textsOf(supportSent) == [
-            SUPPORT_PROMPT,
+            onWeb(SUPPORT_PROMPT),
             QUESTION,
             "",
             "\n\n".join(RAG_CHUNKS),

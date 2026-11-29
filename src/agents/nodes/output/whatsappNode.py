@@ -12,6 +12,12 @@ MAX_TEXT_LENGTH at most; one to a message of another provider is
 refused, and nothing is sent. Both are io nodes, built by
 `providerEvents` from their template node's merged config.
 
+The options an answer offers go with it as WhatsApp's reply buttons -
+three at most, each title 20 characters at most - on a message whose
+text is the answer, or, for an answer longer than such a message takes,
+on one sent after it. A tapped button comes back to the input node as
+the customer's next message.
+
 Its credential holds SECRET_KEYS: the `access_token` it sends with - for
 now kept in its node's config, and moved into its credential as it is
 built, `secretKeys` naming it. Its config holds the `phone_number_id` it
@@ -24,6 +30,7 @@ from typing import ClassVar
 
 import httpx
 
+from agents.nodes.channelFormat import WHATSAPP, optionsFor
 from agents.nodes.credential import Credential
 from agents.nodes.input.whatsappNode import PROVIDER, WhatsAppMessage
 from agents.nodes.nodeBase import NodeBase
@@ -35,9 +42,57 @@ SECRET_KEYS = ("access_token",)
 # Where an answer is sent, unless the config says otherwise.
 DEFAULT_GRAPH_API_URL = "https://graph.facebook.com"
 DEFAULT_API_VERSION = "v21.0"
-# The longest text a WhatsApp message may have.
+# The longest text a WhatsApp message may have, and a message of reply
+# buttons; and the text of one sent after an answer too long for it.
 MAX_TEXT_LENGTH = 4096
+MAX_BUTTONS_TEXT_LENGTH = 1024
+OPTIONS_TEXT = "Tap a reply:"
 SEND_SECONDS = 30
+
+
+def textMessageOf(text: str) -> dict:
+    """A WhatsApp text message of `text`."""
+    return {"type": "text", "text": {"body": text}}
+
+
+def buttonsMessageOf(text: str, buttons: list[str]) -> dict:
+    """A WhatsApp message of `text`, with a reply button for each of
+    `buttons`: tapping one sends its title back."""
+    return {
+        "type": "interactive",
+        "interactive": {
+            "type": "button",
+            "body": {"text": text},
+            "action": {
+                "buttons": [
+                    {
+                        "type": "reply",
+                        "reply": {"id": f"option-{number}", "title": title},
+                    }
+                    for number, title in enumerate(buttons, start=1)
+                ]
+            },
+        },
+    }
+
+
+def messagesOf(
+    answer: str, options: tuple[str, ...] | list[str] = ()
+) -> list[dict]:
+    """The messages `answer` is sent in: text messages of MAX_TEXT_LENGTH
+    at most; with options, as `optionsFor` fits them to WhatsApp, the
+    answer is the text of a message of reply buttons, or - longer than
+    one takes - its text messages are followed by one, of OPTIONS_TEXT."""
+    buttons = optionsFor(options, WHATSAPP)
+    if buttons and len(answer) <= MAX_BUTTONS_TEXT_LENGTH:
+        return [buttonsMessageOf(answer, buttons)]
+    parts = [
+        textMessageOf(answer[start : start + MAX_TEXT_LENGTH])
+        for start in range(0, len(answer), MAX_TEXT_LENGTH)
+    ] or [textMessageOf("")]
+    if buttons:
+        parts.append(buttonsMessageOf(OPTIONS_TEXT, buttons))
+    return parts
 
 
 class WhatsAppError(RuntimeError):
@@ -78,10 +133,16 @@ class WhatsAppOutputNode(NodeBase):
                 f"WhatsApp node {self.name!r} has no phone_number_id."
             )
 
-    async def send(self, message: WhatsAppMessage, answer: str) -> list[str]:
+    async def send(
+        self,
+        message: WhatsAppMessage,
+        answer: str,
+        options: tuple[str, ...] | list[str] = (),
+    ) -> list[str]:
         """Send `answer` to the sender of `message`, a message of
-        PROVIDER, in messages of MAX_TEXT_LENGTH at most; the ids
-        WhatsApp gave them.
+        PROVIDER, in messages of MAX_TEXT_LENGTH at most - with
+        `options`, if any, as reply buttons, as `messagesOf` lays them
+        out; the ids WhatsApp gave them.
 
         Raises:
             WhatsAppError: If `message` came in over another provider,
@@ -99,13 +160,9 @@ class WhatsAppOutputNode(NodeBase):
             apiVersion=self.config.get("api_version", DEFAULT_API_VERSION),
             phoneNumberId=self.config["phone_number_id"],
         )
-        parts = [
-            answer[start : start + MAX_TEXT_LENGTH]
-            for start in range(0, len(answer), MAX_TEXT_LENGTH)
-        ] or [""]
         sentIds = []
         async with httpx.AsyncClient(timeout=SEND_SECONDS) as client:
-            for part in parts:
+            for part in messagesOf(answer, options):
                 try:
                     response = await client.post(
                         url,
@@ -117,8 +174,7 @@ class WhatsAppOutputNode(NodeBase):
                             "messaging_product": "whatsapp",
                             "recipient_type": "individual",
                             "to": recipient,
-                            "type": "text",
-                            "text": {"body": part},
+                            **part,
                         },
                     )
                 except httpx.HTTPError as error:

@@ -87,6 +87,7 @@ from agents.agentStore import (
 )
 from agents.model import QueryAgentResponse
 from agents.nodeManager import NodeManager
+from agents.nodes.channelFormat import WEB, formatOf
 from agents.nodes import (
     INPUT_NODE_ID,
     NODE_CLASSES,
@@ -125,6 +126,19 @@ ANSWER = "Yes, we deliver to Pune in 2-3 business days."
 SYSTEM_PROMPT = "You are Acme's sales assistant. Answer briefly."
 
 
+def mergedFields(stored: dict, fields: dict) -> dict:
+    """`fields` merged into `stored`, as Firestore merges a write: a map
+    into the map it meets, key by key; anything else replacing it."""
+    merged = dict(stored)
+    for key, value in fields.items():
+        current = merged.get(key)
+        if isinstance(current, dict) and isinstance(value, dict):
+            merged[key] = mergedFields(current, value)
+        else:
+            merged[key] = value
+    return merged
+
+
 class FakeFirestore:
     """Stands in for the Firestore adapter: records by collection and id,
     and every read and write made, in order."""
@@ -156,10 +170,16 @@ class FakeFirestore:
         self, collection: str, document: Document, *, merge: bool = False
     ) -> None:
         """Store a copy of `document`'s fields under its id, replacing what
-        is there - after a wait, as a real write waits on the network."""
+        is there - or, with `merge`, merged into it, maps within maps, as
+        Firestore merges - after a wait, as a real write waits on the
+        network."""
         self.writes.append((collection, document.id))
         await asyncio.sleep(0)
-        self.records[collection][document.id] = copy.deepcopy(document.data)
+        fields = copy.deepcopy(document.data)
+        stored = self.records[collection].get(document.id)
+        if merge and stored is not None:
+            fields = mergedFields(stored, fields)
+        self.records[collection][document.id] = fields
 
     async def applyAtomically(self, operations: list) -> None:
         """Store a copy of each write's fields, all at once, keeping them
@@ -775,6 +795,12 @@ def runGraph(
     return reply.answer, models
 
 
+def onWeb(prompt: str) -> str:
+    """`prompt` as a chat model is sent it in a run on the web: how
+    the web shows a reply after it."""
+    return f"{prompt}\n\n{formatOf(WEB)}"
+
+
 def contentsOf(messages: list) -> list[str]:
     """The content of each of `messages`."""
     return [message.content for message in messages]
@@ -961,7 +987,7 @@ class TestGraphs:
         assert answer == ANSWER
         [replySent] = models["reply"].received
         assert contentsOf(replySent) == [
-            "You are reply.",
+            onWeb("You are reply."),
             QUESTION,
             "A draft.",
             "A review.",
@@ -1071,7 +1097,7 @@ class TestGraphs:
         assert answer == ANSWER
         [secondSent] = models["second"].received
         assert contentsOf(secondSent) == [
-            "You are second.",
+            onWeb("You are second."),
             QUESTION,
             "A first review.",
         ]
@@ -1324,7 +1350,7 @@ class TestQueries:
         [model] = builtModels
         [sent] = model.received
         assert [(type(message), message.content) for message in sent] == [
-            (SystemMessage, SYSTEM_PROMPT),
+            (SystemMessage, onWeb(SYSTEM_PROMPT)),
             (HumanMessage, QUESTION),
         ]
 

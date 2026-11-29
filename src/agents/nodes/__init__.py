@@ -7,7 +7,9 @@ node with several edges out runs as.
 The reservable ones: a chat model node per provider, and the
 `ChatHistoryNode`, which keeps a conversation's turns, summarised once
 they grow long; the `GuardNode`, a customer agent's guardrails, which
-searches the rag for the message as it picks; and, for now,
+searches the rag for the message as it picks; the
+`KnowledgeGapNode`, which finds what the business's information
+lacked to answer a turn, once it is answered; and, for now,
 `FastSupportNode`, an experiment: a guard and support in one.
 
 The io nodes - a provider's, out of every graph - are not reserved, so
@@ -41,6 +43,7 @@ from agents.nodes.chatModelNode import (
 from agents.nodes.credential import Credential
 from agents.nodes.fastSupportNode import FastSupportNode
 from agents.nodes.guardNode import GuardNode
+from agents.nodes.knowledgeGapNode import KnowledgeGapNode
 from agents.nodes.nodeBase import NodeBase
 from agents.nodes.specialNodes import (
     INPUT_NODE_ID,
@@ -67,6 +70,7 @@ NODE_CLASSES: dict[str, type[NodeBase]] = {
         ChatHistoryNode,
         FastSupportNode,
         GuardNode,
+        KnowledgeGapNode,
     )
 }
 
@@ -88,6 +92,7 @@ __all__ = [
     "GeminiChatNode",
     "GuardNode",
     "InputNode",
+    "KnowledgeGapNode",
     "NodeBase",
     "OpenAIChatNode",
     "OutputNode",

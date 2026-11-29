@@ -20,8 +20,9 @@ config picks:
 * `model` - one of its provider's models in `configLLM.json`. Any other
   raises `KeyError` as the node is reserved, so no node type can run a
   model not listed there.
-* `system_prompt` - optional; the `chatAgent` prompt in
-  `systemPrompt.json` when it is not set. Either is a base prompt:
+* `system_prompt` - optional; its class's `role` prompt in
+  `systemPrompt.json` - `chatAgent` - when it is not set. Either is
+  a base prompt:
   it may name the agent's details in double braces - `{{persona}}`,
   `{{businessName}}`, `{{name}}` - each filled in, as the node is
   configured, with the agent's own, which the agent hands the node
@@ -47,8 +48,14 @@ config picks:
 
 Nothing else in the config reaches the model's settings: a `base_url`,
 say, would send the platform's key somewhere else. A call sends the
-system prompt, then the conversation's chat history - its summary after
-the prompt, its messages next, as `chatHistoryNode` keeps them - then
+system prompt - how the run's `channel` shows a reply after it, its
+`formatOf`, so a reply is Markdown on the web and WhatsApp's own on
+WhatsApp, and may offer options to tap where the channel sends them;
+see `agents.nodes.channelFormat`; told only to a node whose reply may
+reach the customer, not one picking among nodes it hands on to, a
+reviewer - then the conversation's chat history
+- its summary after the prompt, its messages next, as `chatHistoryNode`
+keeps them - then
 every message in the state; it adds the model's answer to `messages`,
 and keeps it as the run's `answer`, until a node answers after it.
 
@@ -88,11 +95,12 @@ from langchain_core.messages import (
 from langgraph.types import Command
 from pydantic import BaseModel, Field, create_model
 
+from agents.nodes.channelFormat import formatOf
 from agents.nodes.chatHistoryNode import historyMessagesOf, summaryOf
 from agents.nodes.credential import Credential
 from agents.nodes.nodeBase import NodeBase
 from agents.nodes.promptTemplate import AGENT_DETAILS, fillPrompt
-from agents.nodes.specialNodes import awaitChatHistory
+from agents.nodes.specialNodes import OUTPUT_NODE_ID, awaitChatHistory
 from documentProcessing.service import searchRag
 from LLM import ChatModel, buildChatModel
 
@@ -173,6 +181,9 @@ class ChatModelNode(NodeBase):
     # Whether it searches its rag as it picks where the run goes, as a
     # guard does: a node that picks searches no rag, but such a node.
     searchesWhilePicking: ClassVar[bool] = False
+    # The role in `systemPrompt.json` whose prompt it sends when its
+    # config has none.
+    role: ClassVar[str] = DEFAULT_ROLE
 
     def __init__(self, nodeId: str, name: str) -> None:
         """The template node `nodeId`, named `name`, with no chat model
@@ -202,7 +213,7 @@ class ChatModelNode(NodeBase):
         }
         overrides.update(self.reasoningOverrides())
         self.chatModel = buildChatModel(
-            DEFAULT_ROLE, self.provider, self.config["model"], overrides
+            self.role, self.provider, self.config["model"], overrides
         )
         self.systemPrompt = self.filledPrompt(
             self.config.get("system_prompt") or self.chatModel.systemPrompt
@@ -293,18 +304,28 @@ class ChatModelNode(NodeBase):
         `choices` holds the ids of the nodes it may pick, each with what
         the model reads of it.
         """
+        # Its answer reaches the customer only if it may pick the output
+        # node - a guard turning a message away - not a reviewer's note.
+        toCustomer = OUTPUT_NODE_ID in choices
         nextStep = await self.chatModel.llm.with_structured_output(
             nextStepOf(choices)
-        ).ainvoke(await self._messagesFor(state))
+        ).ainvoke(await self._messagesFor(state, toCustomer))
         return [AIMessage(nextStep.message)], nextStep.next
 
-    async def _messagesFor(self, state: dict) -> list[BaseMessage]:
-        """What the model is sent: the system prompt, the summary of the
-        conversation's chat history, its messages, then every message in
-        `state` - once the history is loaded."""
+    async def _messagesFor(
+        self, state: dict, toCustomer: bool = True
+    ) -> list[BaseMessage]:
+        """What the model is sent: the system prompt - how the run's
+        channel shows a reply after it, if the reply may reach the
+        customer - the summary of the conversation's chat history, its
+        messages, then every message in `state` - once the history is
+        loaded."""
         await awaitChatHistory()
         chatHistory = state.get("chatHistory", {})
         systemPrompt = self.systemPrompt
+        channelFormat = formatOf(state.get("channel")) if toCustomer else ""
+        if channelFormat:
+            systemPrompt = f"{systemPrompt}\n\n{channelFormat}"
         summary = summaryOf(chatHistory)
         if summary:
             systemPrompt = f"{systemPrompt}\n\n{SUMMARY_ABOUT}\n{summary}"

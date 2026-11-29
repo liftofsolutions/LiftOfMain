@@ -5,7 +5,7 @@ and `agents.providerEvents`, which pairs them.
 
 1. The input node is refused without its app secret or its number; it
    needs no verify token, and has no check of the callback URL - that
-   is GitHub issue #15. Its entry point reads the text messages to its
+   is another server's. Its entry point reads the text messages to its
    number out of a signed event, each of provider "whatsapp" - an
    unsigned event is None.
 2. The output node is refused without its token or its number; `send`
@@ -40,7 +40,9 @@ from agents.nodes.input.whatsappNode import (
     WhatsAppMessage,
 )
 from agents.nodes.output.whatsappNode import (
+    MAX_BUTTONS_TEXT_LENGTH,
     MAX_TEXT_LENGTH,
+    OPTIONS_TEXT,
     WhatsAppError,
     WhatsAppOutputNode,
 )
@@ -205,6 +207,20 @@ class TestWhatsAppInputNode:
         ]
         assert messages[0].provider == PROVIDER == "whatsapp"
 
+    def testATappedReplyButtonIsReadAsItsTitle(self):
+        tapped = buildMessage(
+            type="interactive",
+            interactive={
+                "type": "button_reply",
+                "button_reply": {"id": "option-2", "title": "Premium"},
+            },
+        )
+        body = buildEvent([tapped])
+
+        messages = buildInputNode().entryPoint(body, signatureOf(body))
+
+        assert messages == [WhatsAppMessage(SENDER, "Premium", "wamid.in")]
+
     def testEntryPointSkipsAnotherNumberAndNonTextMessages(self):
         node = buildInputNode()
         toOther = buildEvent(phoneNumberId="999")
@@ -254,6 +270,33 @@ class TestWhatsAppOutputNode:
         bodies = [sent["json"]["text"]["body"] for sent in meta.SENT]
         assert bodies == ["a" * MAX_TEXT_LENGTH, "a"]
 
+    def testSendOffersOptionsAsReplyButtons(self, meta):
+        message = WhatsAppMessage(SENDER, QUESTION, "wamid.in")
+        options = ["Standard", "Premium", "Extended", "Day pass"]
+
+        asyncio.run(buildOutputNode().send(message, ANSWER, options))
+
+        [sent] = meta.SENT
+        assert sent["json"]["type"] == "interactive"
+        interactive = sent["json"]["interactive"]
+        assert interactive["body"] == {"text": ANSWER}
+        assert [
+            button["reply"]["title"]
+            for button in interactive["action"]["buttons"]
+        ] == ["Standard", "Premium", "Extended"]
+
+    def testALongAnswerGoesFirstThenItsButtons(self, meta):
+        message = WhatsAppMessage(SENDER, QUESTION, "wamid.in")
+        answer = "a" * (MAX_BUTTONS_TEXT_LENGTH + 1)
+
+        asyncio.run(buildOutputNode().send(message, answer, ["Yes", "No"]))
+
+        text, buttons = meta.SENT
+        assert text["json"]["text"] == {"body": answer}
+        assert buttons["json"]["interactive"]["body"] == {
+            "text": OPTIONS_TEXT
+        }
+
     def testSendRefusesAnotherProviderAndSendsNothing(self, meta):
         message = WhatsAppMessage(SENDER, QUESTION, "wamid.in", "email")
 
@@ -284,13 +327,16 @@ class FakeAgentManager:
 
     def __init__(self) -> None:
         self.queries: list[tuple] = []
+        self.channels: list[str] = []
+        self.options: tuple[str, ...] = ()
 
     async def getAgent(self, projectId: str, agentId: str) -> FakeAgent:
         return FakeAgent()
 
-    async def query(self, projectId, agentId, message, convoId):
+    async def query(self, projectId, agentId, message, convoId, channel):
         self.queries.append((projectId, agentId, message, convoId))
-        return Reply(ANSWER, convoId)
+        self.channels.append(channel)
+        return Reply(ANSWER, convoId, self.options)
 
 
 @pytest.fixture
@@ -341,7 +387,6 @@ class TestProviderEvents:
         assert isinstance(pair.inputNode, WhatsAppInputNode)
         assert isinstance(pair.outputNode, WhatsAppOutputNode)
         assert pair.inputNode._credential.reveal("app_secret") == APP_SECRET
-        # Unread until issue #15, but out of the config all the same.
         assert pair.inputNode._credential.reveal("verify_token") == (
             VERIFY_TOKEN
         )
@@ -375,6 +420,24 @@ class TestProviderEvents:
         [sent] = meta.SENT
         assert sent["json"]["to"] == SENDER
         assert sent["json"]["text"] == {"body": ANSWER}
+
+    def testTheRunIsOnWhatsAppAndItsOptionsGoOutAsButtons(
+        self, agentManager, meta
+    ):
+        agentManager.options = ("Yes", "No")
+
+        async def answerOneEvent():
+            body = buildEvent()
+            await providerEvents.receiveEvent(
+                PROJECT_ID, AGENT_ID, "whatsapp", body, signatureOf(body)
+            )
+            await asyncio.gather(*providerEvents.ANSWERING)
+
+        asyncio.run(answerOneEvent())
+
+        assert agentManager.channels == ["whatsapp"]
+        [sent] = meta.SENT
+        assert sent["json"]["type"] == "interactive"
 
     def testAnsweringDeconfiguresBothNodes(self, agentManager, meta):
         [pair] = asyncio.run(

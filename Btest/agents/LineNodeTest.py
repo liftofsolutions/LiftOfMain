@@ -7,7 +7,7 @@ node of `agents.nodes.output.lineNode`, where answers go out - and
    reads the text messages users sent the account one to one out of a
    signed event, each with its reply token, of provider "line"; a
    group's, a sticker, a follow, or one with no reply token is skipped.
-   LINE's check of the webhook - a signed event of no messages - reads
+   LINE's check of the webhook - a signed event of no events - reads
    as none; an unsigned event is None.
 2. The output node is refused without its token; `send` reads the
    message's provider: a LINE message's answer is sent as the reply to
@@ -15,7 +15,8 @@ node of `agents.nodes.output.lineNode`, where answers go out - and
    reply holds - and one of any other provider is refused, nothing sent.
 3. `ioNodesOf` builds the LINE pair for a triggered node, each holding
    only its own secret, the config holding none; an event's message is
-   answered and replied to, and LINE's check is taken with nothing sent.
+   answered and replied to, and LINE's check is taken with nothing
+   sent: another server answers it.
 
 LINE is a `FakeClient` in place of `httpx.AsyncClient`; the agent, its
 manager and its store are fakes too.
@@ -260,6 +261,51 @@ class TestLineOutputNode:
         assert len(sent["json"]["messages"]) == MAX_MESSAGES
         assert "only its first" in caplog.text
 
+    def testSendOffersOptionsAsQuickRepliesOnTheLastMessage(self, line):
+        answer = "a" * (MAX_TEXT_LENGTH + 1)
+
+        asyncio.run(
+            buildOutputNode().send(
+                buildLineMessage(), answer, ["Standard", "Premium"]
+            )
+        )
+
+        [sent] = line.SENT
+        first, last = sent["json"]["messages"]
+        assert "quickReply" not in first
+        assert last["quickReply"]["items"] == [
+            {
+                "type": "action",
+                "action": {"type": "message", "label": label, "text": label},
+            }
+            for label in ("Standard", "Premium")
+        ]
+
+    def testSendShowsImagesAsACarouselAfterTheText(self, line):
+        images = ["https://a.example/1.jpg", "https://a.example/2.jpg"]
+        answer = f"{ANSWER}\n[[images: {images[0]} | {images[1]}]]"
+
+        asyncio.run(
+            buildOutputNode().send(buildLineMessage(), answer, ["Yes"])
+        )
+
+        [sent] = line.SENT
+        text, carousel = sent["json"]["messages"]
+        assert text == {"type": "text", "text": ANSWER}
+        assert carousel["type"] == "flex"
+        bubbles = carousel["contents"]["contents"]
+        assert [bubble["hero"]["url"] for bubble in bubbles] == images
+        assert carousel["quickReply"]["items"][0]["action"]["text"] == "Yes"
+
+    def testSendImagesAloneHaveNoEmptyText(self, line):
+        answer = "[[images: https://a.example/1.jpg]]"
+
+        asyncio.run(buildOutputNode().send(buildLineMessage(), answer))
+
+        [sent] = line.SENT
+        [carousel] = sent["json"]["messages"]
+        assert carousel["type"] == "flex"
+
     def testSendRefusesAnotherProviderAndSendsNothing(self, line):
         message = buildLineMessage(provider="whatsapp")
 
@@ -295,13 +341,16 @@ class FakeAgentManager:
 
     def __init__(self) -> None:
         self.queries: list[tuple] = []
+        self.channels: list[str] = []
+        self.options: tuple[str, ...] = ()
 
     async def getAgent(self, projectId: str, agentId: str) -> FakeAgent:
         return FakeAgent()
 
-    async def query(self, projectId, agentId, message, convoId):
+    async def query(self, projectId, agentId, message, convoId, channel):
         self.queries.append((projectId, agentId, message, convoId))
-        return Reply(ANSWER, convoId)
+        self.channels.append(channel)
+        return Reply(ANSWER, convoId, self.options)
 
 
 @pytest.fixture
@@ -383,6 +432,22 @@ class TestLineProviderEvents:
         [sent] = line.SENT
         assert sent["json"]["replyToken"] == REPLY_TOKEN
         assert sent["json"]["messages"] == [{"type": "text", "text": ANSWER}]
+
+    def testTheRunIsOnLineAndItsOptionsGoOutAsQuickReplies(
+        self, agentManager, line
+    ):
+        agentManager.options = ("Yes", "No")
+        body = buildEvent()
+
+        asyncio.run(receiveAndAnswer(body, signatureOf(body)))
+
+        assert agentManager.channels == ["line"]
+        [sent] = line.SENT
+        [lineMessage] = sent["json"]["messages"]
+        assert [
+            item["action"]["label"]
+            for item in lineMessage["quickReply"]["items"]
+        ] == ["Yes", "No"]
 
     def testLinesCheckOfTheWebhookIsTakenWithNothingSent(
         self, agentManager, line

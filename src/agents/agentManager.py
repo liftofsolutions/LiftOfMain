@@ -40,6 +40,7 @@ from collections import OrderedDict
 
 from agents.agent import Agent, AgentNotFoundError, Reply, loadAgent
 from agents.nodeManager import NodeManager, getNodeManager
+from agents.nodes.channelFormat import WEB
 
 LOGGER = logging.getLogger(__name__)
 
@@ -138,9 +139,12 @@ class AgentManager:
         agentId: str,
         message: str,
         convoId: str | None = None,
+        channel: str = WEB,
     ) -> Reply:
         """The agent's answer to `message`, in the conversation `convoId`
-        if one is named, and that id; the agent is loaded if not kept.
+        if one is named, and that id, written for `channel`, the one it
+        came in on - the web, unless a provider's; the agent is loaded
+        if not kept.
 
         Raises:
             AgentNotFoundError: If the project has no such agent.
@@ -148,7 +152,7 @@ class AgentManager:
                 be run as it is.
         """
         agent = await self.getAgent(projectId, agentId)
-        return await agent.query(message, convoId)
+        return await agent.query(message, convoId, channel)
 
 
 _AGENT_MANAGER: AgentManager | None = None

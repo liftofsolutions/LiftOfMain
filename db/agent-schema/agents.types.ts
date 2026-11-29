@@ -53,6 +53,7 @@ export type NodeCategory = "chat_model" | "tool" | "io" | "memory";
 export type Handler =
   | "openai_chat"
   | "openai_guard"
+  | "openai_knowledge_gap"
   | "anthropic_chat"
   | "gemini_chat"
   | "deepseek_chat"
@@ -199,6 +200,25 @@ export interface AgentMemory {
   convo_id: string;       // UUID: the conversation's id, the caller's pick
   chat_history: Record<string, unknown>; // the nodes' own, in any shape
   updated_at: Date;
+}
+
+// ---------- agents/{agent_id}/conversations ----------
+
+// What the business's information lacked to answer a conversation, as
+// an openai_knowledge_gap node finds it. The document id is the
+// conversation's id; each turn's gaps are merged in, each by its own id.
+export interface Conversation {
+  agent_id: string;       // FK → agents._id, the parent record
+  project_id: string;     // FK → projects._id
+  convo_id: string;       // UUID: the conversation's id, the caller's pick
+  knowledge_gaps: Record<string, KnowledgeGap>; // by a UUID of each
+  updated_at: Date;
+}
+
+export interface KnowledgeGap {
+  question: string;       // what the customer wanted to know
+  what_to_add: string;    // what the business should add to answer it
+  created_at: Date;
 }
 
 // The chat_history a chat_history node keeps: the summary of the

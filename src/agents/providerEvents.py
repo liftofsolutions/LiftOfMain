@@ -3,8 +3,8 @@ answered by the agent and sent back.
 
 An agent's webhook is its query URL, with the provider named:
 
-    POST /agents/{projectId}/{agentId}/query?provider=whatsapp
-    POST /agents/{projectId}/{agentId}/query?provider=line
+    POST /agents/{projectId}/{agentId}/query?channel=whatsapp
+    POST /agents/{projectId}/{agentId}/query?channel=line
 
 so an agent has one URL for every provider, and no new one to make for
 each. What the provider sends is handled by the agent's io nodes of it:
@@ -23,9 +23,10 @@ background, each in the conversation of its sender with that node,
 `convoIdOf`, its answer sent by the paired output node. An answer that
 fails is logged.
 
-LINE's check of the webhook is an event of no messages, taken as any
-is. WhatsApp's - the GET with `hub.challenge` - is not answered for
-now: GitHub issue #15.
+A provider's check of the webhook - WhatsApp's GET with
+`hub.challenge`, LINE's Verify, a signed event of no events - is
+answered by another server. An event of no messages is taken here as
+any event is.
 
 Nodes are configured for the call, and deconfigured once their work is
 done: their secrets are kept no longer. A secret is never logged.
@@ -245,8 +246,11 @@ async def answerMessages(
                     agentId,
                     message.text,
                     convoIdOf(ioNodes.inputNode.nodeId, message.sender),
+                    message.provider,
                 )
-                await ioNodes.outputNode.send(message, reply.answer)
+                await ioNodes.outputNode.send(
+                    message, reply.answer, reply.options
+                )
             except Exception:
                 LOGGER.exception(
                     "Answering message %s from %s to agent %s, through "

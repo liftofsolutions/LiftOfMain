@@ -5,6 +5,7 @@ What is in this repository, how it is put together, and why.
 | Document | Covers |
 | --- | --- |
 | [architecture.md](architecture.md) | Layout, import root, component pattern, naming and platform rules |
+| [routes.md](routes.md) | Every HTTP route: paths, bodies, responses, errors, agent webhooks |
 | [serverDetails.md](serverDetails.md) | The `/health` and `/status` endpoints - full field reference and design decisions |
 | [dbAdapters.md](dbAdapters.md) | The database adapter package: two contracts, four stores, what ACID means in each |
 | [llm.md](llm.md) | Chat model per role: LLM config, system prompts |

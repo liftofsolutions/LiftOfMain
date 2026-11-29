@@ -18,6 +18,13 @@ node's merged config.
 A reply token is good for about a minute after the message came in, so
 an answer that takes longer is refused by LINE, and logged.
 
+The options an answer offers go with it as LINE's quick replies, on its
+last message - four at most, each label 20 characters at most: buttons
+under the chat that send their label as the customer's next message.
+The images it shows, on its `[[images: ...]]` line, go as one more
+message, after its text: a Flex carousel, `carouselOf`, a picture each
+to swipe through.
+
 Its credential holds SECRET_KEYS: the `channel_access_token` it sends
 with - for now kept in its node's config, and moved into its credential
 as it is built, `secretKeys` naming it. Its config may hold the
@@ -30,6 +37,7 @@ from typing import ClassVar
 
 import httpx
 
+from agents.nodes.channelFormat import LINE, optionsFor, splitImages
 from agents.nodes.credential import Credential
 from agents.nodes.input.lineNode import PROVIDER, LineMessage
 from agents.nodes.nodeBase import NodeBase
@@ -46,6 +54,50 @@ REPLY_PATH = "/v2/bot/message/reply"
 MAX_TEXT_LENGTH = 5000
 MAX_MESSAGES = 5
 SEND_SECONDS = 30
+# What LINE shows for a carousel where it cannot show one - a
+# notification, the chat list.
+CAROUSEL_ALT_TEXT = "Photos"
+
+
+def quickReplyOf(labels: list[str]) -> dict:
+    """LINE's quick replies of `labels`, each a button that sends its
+    label as the customer's message."""
+    return {
+        "items": [
+            {
+                "type": "action",
+                "action": {"type": "message", "label": label, "text": label},
+            }
+            for label in labels
+        ]
+    }
+
+
+def carouselOf(images: list[str]) -> dict:
+    """LINE's Flex carousel of `images`: a picture each, swiped through,
+    and opened full size when tapped."""
+    return {
+        "type": "flex",
+        "altText": CAROUSEL_ALT_TEXT,
+        "contents": {
+            "type": "carousel",
+            "contents": [
+                {
+                    "type": "bubble",
+                    "size": "kilo",
+                    "hero": {
+                        "type": "image",
+                        "url": image,
+                        "size": "full",
+                        "aspectRatio": "4:3",
+                        "aspectMode": "cover",
+                        "action": {"type": "uri", "uri": image},
+                    },
+                }
+                for image in images
+            ],
+        },
+    }
 
 
 class LineError(RuntimeError):
@@ -82,10 +134,16 @@ class LineOutputNode(NodeBase):
                     f"LINE node {self.name!r} has no {key}."
                 ) from None
 
-    async def send(self, message: LineMessage, answer: str) -> list[str]:
+    async def send(
+        self,
+        message: LineMessage,
+        answer: str,
+        options: tuple[str, ...] | list[str] = (),
+    ) -> list[str]:
         """Send `answer` as the reply to `message`, a message of
-        PROVIDER, in MAX_MESSAGES messages of MAX_TEXT_LENGTH at most;
-        the ids LINE gave them.
+        PROVIDER, in MAX_MESSAGES messages of MAX_TEXT_LENGTH at most -
+        `options`, if any, as quick replies on the last, as `messagesOf`
+        lays them out; the ids LINE gave them.
 
         Raises:
             LineError: If `message` came in over another provider, and
@@ -97,19 +155,27 @@ class LineOutputNode(NodeBase):
                 f"Message {message.messageId!r} came in over "
                 f"{message.provider!r}, not {PROVIDER!r}; nothing is sent."
             )
+        text, images = splitImages(answer, LINE)
+        textLimit = MAX_MESSAGES - (1 if images else 0)
         parts = [
-            answer[start : start + MAX_TEXT_LENGTH]
-            for start in range(0, len(answer), MAX_TEXT_LENGTH)
-        ] or [""]
-        if len(parts) > MAX_MESSAGES:
+            text[start : start + MAX_TEXT_LENGTH]
+            for start in range(0, len(text), MAX_TEXT_LENGTH)
+        ] or ([] if images else [""])
+        if len(parts) > textLimit:
             LOGGER.warning(
                 "The answer to LINE message %s is %s characters; only its "
                 "first %s are sent.",
                 message.messageId,
-                len(answer),
-                MAX_MESSAGES * MAX_TEXT_LENGTH,
+                len(text),
+                textLimit * MAX_TEXT_LENGTH,
             )
-            parts = parts[:MAX_MESSAGES]
+            parts = parts[:textLimit]
+        lineMessages = [{"type": "text", "text": part} for part in parts]
+        if images:
+            lineMessages.append(carouselOf(images))
+        quickReplies = optionsFor(options, LINE)
+        if quickReplies:
+            lineMessages[-1]["quickReply"] = quickReplyOf(quickReplies)
         url = self.config.get("api_url", DEFAULT_API_URL) + REPLY_PATH
         async with httpx.AsyncClient(timeout=SEND_SECONDS) as client:
             try:
@@ -121,9 +187,7 @@ class LineOutputNode(NodeBase):
                     },
                     json={
                         "replyToken": message.replyToken,
-                        "messages": [
-                            {"type": "text", "text": part} for part in parts
-                        ],
+                        "messages": lineMessages,
                     },
                 )
             except httpx.HTTPError as error:

@@ -43,8 +43,8 @@ naming itself: `receiveProviderEvent` takes its event, answered in the
 background and sent back by the agent's io node of it, as
 `providerEvents` does. An agent with no enabled trigger of the provider,
 or none at all, is PAGE_NOT_FOUND; a call that fails the node's check,
-forbidden. WhatsApp's check of the webhook is not answered for now:
-GitHub issue #15; LINE's is an event like any other.
+forbidden. A provider's check of the webhook is answered by another
+server.
 
 Errors are returned, never raised: `{"error": message, "errorKind":
 kind}`, logged, with `errorKind` one of the `ERROR_*` constants for the

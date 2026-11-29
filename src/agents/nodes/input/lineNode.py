@@ -19,9 +19,9 @@ event not signed so is None. Each message keeps its `replyToken`, which
 the output node answers with, and is given its `provider`, PROVIDER,
 which the output node reads to send its answer.
 
-LINE checks the webhook URL with an event of no messages, signed as any
-other - the console's "Verify" button: it reads as no messages, and is
-taken as any event is. No check of its own is needed.
+LINE checks the webhook URL with an event of no events at all, signed as
+any other - the console's "Verify" button. Another server answers it;
+here it would read as no messages, and be taken as any event is.
 
 Its credential holds SECRET_KEYS: the `channel_secret` events are signed
 with - for now kept in its node's config, and moved into its credential

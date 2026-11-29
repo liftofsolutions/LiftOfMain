@@ -13,14 +13,14 @@ from its merged config, each with the secrets it uses.
 
 `entryPoint` checks an event came from Meta, by its
 `X-Hub-Signature-256`, the HMAC-SHA256 of the body under the app's
-secret, and reads the text messages sent to its number out of it - not
-those to another number, nor a status update or an image; an event not
+secret, and reads the text messages sent to its number out of it - a
+reply button tapped, by its title, as the customer's text - not those
+to another number, nor a status update or an image; an event not
 signed so is None. Each message is given its `provider`, PROVIDER, which
 the output node reads to send its answer.
 
-Meta's check of the callback URL - the GET with `hub.challenge` - is not
-answered here, nor anywhere for now: it is to be built apart, GitHub
-issue #15.
+Meta's check of the callback URL - the GET with `hub.challenge` - is
+answered by another server, not here.
 
 Its credential holds SECRET_KEYS: the `app_secret` events are signed
 with - for now kept in its node's config, and moved into its credential
@@ -44,8 +44,8 @@ PROVIDER = "whatsapp"
 # The values a WhatsApp input node's credential must hold.
 SECRET_KEYS = ("app_secret",)
 # The secrets of its config, moved into its credential: the callback
-# check's `verify_token` too, unread until issue #15 brings the check
-# back, so it is never left in the config.
+# check's `verify_token` too, unread here - another server checks the
+# callback - so it is never left in the config.
 CONFIG_SECRET_KEYS = (*SECRET_KEYS, "verify_token")
 # Meta's header with an event's signature, as a header mapping that
 # ignores case has it, and what starts it.
@@ -62,6 +62,18 @@ class WhatsAppMessage(NamedTuple):
     text: str
     messageId: str
     provider: str = PROVIDER
+
+
+def textOf(message: dict) -> str | None:
+    """What the customer said in a message of Meta's event: a text
+    message's text, or the title of a reply button they tapped; None for
+    anything else - an image, a status."""
+    if message.get("type") == "text":
+        return message.get("text", {}).get("body")
+    if message.get("type") == "interactive":
+        reply = message.get("interactive", {}).get("button_reply", {})
+        return reply.get("title")
+    return None
 
 
 class WhatsAppInputNode(NodeBase):
@@ -119,8 +131,8 @@ class WhatsAppInputNode(NodeBase):
                 if phoneNumberId != self.config["phone_number_id"]:
                     continue
                 for message in value.get("messages", []):
-                    text = message.get("text", {}).get("body")
-                    if message.get("type") == "text" and text:
+                    text = textOf(message)
+                    if text:
                         messages.append(
                             WhatsAppMessage(
                                 message["from"],

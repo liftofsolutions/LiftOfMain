@@ -18,17 +18,17 @@ kept. A query may name its conversation by a `convoId`, and goes on
 with it - or starts it - keeping its chat history.
 
 The query URL is the agent's webhook too, for every provider, named by
-`provider` - so there is no URL to make for one:
+`channel` - so there is no URL to make for one:
 
-    POST /agents/{projectId}/{agentId}/query?provider=whatsapp
-    POST /agents/{projectId}/{agentId}/query?provider=line
+    POST /agents/{projectId}/{agentId}/query?channel=whatsapp
+    POST /agents/{projectId}/{agentId}/query?channel=line
         the provider's event: taken at once, its messages answered in
         the background and sent back through the provider
 
 An agent with no enabled trigger of the provider is "Page not found.".
-LINE's check of the webhook is an event of no messages, taken as any
-is. WhatsApp's - the GET with `hub.challenge` - is not answered for
-now: GitHub issue #15.
+A provider's check of the webhook - WhatsApp's GET with
+`hub.challenge`, LINE's Verify - is answered by another server, not
+here.
 """
 
 import logging
@@ -222,10 +222,10 @@ async def configureRag(
     response_model=QueryAgentResponse,
     summary="Query an agent",
     description=(
-        "With no `provider`, the body is a query, and the answer comes "
+        "With no `channel`, the body is a query, and the answer comes "
         "back. With one - `whatsapp` or `line` - the body is that "
-        "provider's event: it is taken at once, and the agent's answers "
-        "are sent back through the provider."
+        "channel's event: it is taken at once, and the agent's answers "
+        "are sent back through the channel."
     ),
     openapi_extra=QUERY_BODY,
 )
@@ -233,14 +233,14 @@ async def queryAgent(
     request: Request,
     projectId: str,
     agentId: str,
-    provider: str | None = None,
+    channel: str | None = None,
 ) -> dict | JSONResponse:
     """The agent's answer to the message, in the conversation named, if
-    any; the agent is built if not kept. With a `provider`, its event,
+    any; the agent is built if not kept. With a `channel`, its event,
     taken."""
-    if provider is not None:
+    if channel is not None:
         return await receiveProviderEvent(
-            request, projectId, agentId, provider
+            request, projectId, agentId, channel
         )
     try:
         agentQuery = QueryAgentRequest.model_validate_json(
@@ -283,7 +283,7 @@ async def receiveProviderEvent(
         {
             "projectId": projectId,
             "agentId": agentId,
-            "provider": provider,
+            "channel": provider,
             "bodyBytes": len(body),
         },
     )

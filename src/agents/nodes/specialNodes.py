@@ -41,6 +41,8 @@ from asyncio import Future
 
 from langchain_core.messages import HumanMessage
 
+from agents.nodes.channelFormat import splitOptions
+
 # The ids edges name the two nodes by: where a run comes in, and where it
 # goes out.
 INPUT_NODE_ID = "input"
@@ -50,8 +52,8 @@ SPECIAL_NODE_IDS = (INPUT_NODE_ID, OUTPUT_NODE_ID)
 # What a node picking where a run goes next reads of the output node.
 OUTPUT_ABOUT = "the end of the run: your answer goes out as the agent's."
 
-# The reply of the run under way: a future of its answer, which the agent
-# awaits, set in the run's own task.
+# The reply of the run under way: a future of its answer and the options
+# it offers, which the agent awaits, set in the run's own task.
 RUN_REPLY: contextvars.ContextVar[Future] = contextvars.ContextVar(
     "runReply"
 )
@@ -88,19 +90,31 @@ class InputNode:
         return {"messages": [HumanMessage(state["inputMessage"])]}
 
 
-def answerOf(state: dict) -> str:
-    """The run's answer: the last reply of a node that answers, else the
-    last message's text."""
+def replyOf(state: dict) -> str:
+    """The run's reply as a node wrote it: the last reply of a node that
+    answers, else the last message's text - any options line in it."""
     return state.get("answer") or state["messages"][-1].text
 
 
+def answerOf(state: dict) -> str:
+    """The run's answer: its reply, without the options it offers, as the
+    customer reads it, and the chat history keeps it."""
+    return splitOptions(replyOf(state))[0]
+
+
+def optionsOf(state: dict) -> list[str]:
+    """The options the run's reply offers, to tap: none, if it offers
+    none."""
+    return splitOptions(replyOf(state))[1]
+
+
 def giveReply(state: dict) -> None:
-    """Give the run's reply its answer, as `state` has it, unless it has
-    one already - or there is no reply to give, as in a graph run by
-    hand."""
+    """Give the run's reply its answer and options, as `state` has them,
+    unless it has them already - or there is no reply to give, as in a
+    graph run by hand."""
     reply = RUN_REPLY.get(None)
     if reply is not None and not reply.done():
-        reply.set_result(answerOf(state))
+        reply.set_result((answerOf(state), optionsOf(state)))
 
 
 class AfterReplyNode:

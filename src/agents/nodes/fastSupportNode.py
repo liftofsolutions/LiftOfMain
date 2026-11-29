@@ -29,6 +29,7 @@ from langchain_core.messages import (
     ToolMessage,
 )
 
+from agents.nodes.channelFormat import formatOf
 from agents.nodes.chatHistoryNode import historyMessagesOf, summaryOf
 from agents.nodes.chatModelNode import (
     DEFAULT_ROLE,
@@ -140,6 +141,10 @@ class FastSupportNode(OpenAIChatNode):
         await awaitChatHistory()
         chatHistory = state.get("chatHistory", {})
         systemPrompt = self.guardPrompt
+        # Turning a message away, its reply goes out to the customer.
+        channelFormat = formatOf(state.get("channel"))
+        if channelFormat:
+            systemPrompt = f"{systemPrompt}\n\n{channelFormat}"
         summary = summaryOf(chatHistory)
         if summary:
             systemPrompt = f"{systemPrompt}\n\n{SUMMARY_ABOUT}\n{summary}"

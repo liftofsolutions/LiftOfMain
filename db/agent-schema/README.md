@@ -22,6 +22,7 @@ MongoDB-style documents; works on Firestore today.
 | `agents` | One project | The running agent: which template, name, status, optional descriptive `metadata`; `rag_enabled`, with the `rag_id` of its knowledge base |
 | `credentials` | One project | Keys and account details a node uses; secrets encrypted |
 | `agent_memory` | One agent | A conversation's chat history: whatever the agent's nodes keep of it, as a plain object |
+| `agents/{agentId}/conversations` | One agent | Per conversation, what the business's information lacked to answer it: its `knowledge_gaps` |
 
 Embedded inside `agent_templates`:
 
@@ -40,6 +41,7 @@ projects        1 ── 0..N  credentials
 rags         0..1 ── 0..N  agents              (rag_id, set when rag_enabled; Knowledge schema)
 agent_templates 1 ── 0..N  agents
 agents          1 ── 0..N  agent_memory        (one per conversation)
+agents          1 ── 0..N  conversations       (subcollection; one per conversation with knowledge gaps)
 agent_templates 1 ── N     nodes      (embedded)
 agent_templates 1 ── 1..N  edges      (embedded)
 agent_templates 1 ── 0..N  triggers   (embedded)
@@ -64,7 +66,11 @@ handler, e.g. "Acme CRM lookup" = `handler: "http_api"` with the URL in its defa
 Only the nodes a template's edges name run in the agent's graph, and today those are chat models -
 `openai_chat`, `gemini_chat`, `deepseek_chat` and `xai_chat` have node classes - and `chat_history`, and
 `openai_guard`: an OpenAI chat node with `rag_search` that picks whether a message goes on to the customer agent
-or is turned away, and searches the rag for it at the same time, the search handed on as the agent's first. `io` nodes
+or is turned away, and searches the rag for it at the same time, the search handed on as the agent's first; and
+`openai_knowledge_gap`: an OpenAI chat node that, once the turn is answered, reads the last five turns before it, the
+customer's message and the answer - never what the searches found - and finds what the business's information lacked, where the answer had
+no details, stayed vague or answered only part: each a `question` and `what_to_add`, saved under the agent; see
+**Knowledge gaps**. `io` nodes
 stay out of the edges, as they receive events and send messages on their own channels. Tool nodes join a graph
 once they can run; a chat model searches the knowledge base itself, with `rag_search`.
 
@@ -226,16 +232,46 @@ needs - DeepSeek's thinking mode refuses the forced tool call a pick is made wit
 
 An `agent_memory` document's id is `{agent_id}_{convo_id}`, so a conversation is one agent's alone.
 
+**Knowledge gaps.** A business seldom gives its agent all a customer asks. An `openai_knowledge_gap` node, put
+after the answering node - `guard -> support -> gaps -> history -> output` - runs once the reply has gone, so
+the customer never waits on it; a turned-away message never reaches it. Its prompt is the `knowledgeGap` role's
+in `systemPrompt.json` unless its config has a `system_prompt`; after it, the node is told what the business is -
+the agent's `businessName`, `name`, `description` and `primaryObjective`, each it has - since anything a customer
+of the business could fairly ask it counts, not only what it sells. Once the run ends, the gaps it found are saved
+beside the chat history, under the agent, in the conversation's document, by its id - merged in, each under an
+id of its own, so each turn's are added to those before:
+
+```json
+// agents/{agent_id}/conversations/{convo_id}
+{
+  "agent_id": "88f95300-7453-4609-b685-2c424cc181d5",
+  "project_id": "a7c3e2f1-9b4d-4e6a-8c2f-5d1b0e9a7f34",
+  "convo_id": "6b0e3c1a-2d4f-4b8e-9a7c-5e1f3d2b4a69",
+  "knowledge_gaps": {
+    "0f6c1d2e-8a4b-4c7d-9e3f-5b2a1c0d9e8f": {
+      "question": "What time is check-in?",
+      "what_to_add": "The check-in and check-out times for each package.",
+      "created_at": "2026-11-25T09:00:05Z"
+    }
+  },
+  "updated_at": "2026-11-25T09:00:05Z"
+}
+```
+
+A turn with no gaps, or a query of no conversation, saves none. A check that fails, or a save Firestore refuses,
+is logged; the chat history is saved all the same.
+
 **Inbound webhook.** An agent's webhook is its query URL, the provider named - one URL for every provider, so
 none is made for a trigger:
 
 ```
-POST /agents/{projectId}/{agentId}/query?provider=whatsapp   the provider's event
-POST /agents/{projectId}/{agentId}/query?provider=line
+POST /agents/{projectId}/{agentId}/query?channel=whatsapp   the provider's event
+POST /agents/{projectId}/{agentId}/query?channel=line
 ```
 
-WhatsApp's check of the webhook - its `GET` with `hub.challenge` - is not answered for now: GitHub issue #15.
-LINE's - the console's "Verify" - is a signed event of no messages, taken as any event is.
+A provider's check of the webhook - WhatsApp's `GET` with `hub.challenge`, LINE's "Verify" - is answered by
+another server, not this one. A LINE Verify reaching this one is a signed event of no events, taken as any event
+is: `200`, no messages.
 
 1. Build the agent (or use the one kept); it must belong to `projectId`, be `active` and not deleted.
 2. Find its io nodes of the provider: the nodes an enabled trigger points to, whose node type's `handler` is the

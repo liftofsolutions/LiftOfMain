@@ -65,6 +65,7 @@ from AgentManagerTest import (  # noqa: F401
     chatHistoryIdOf,
     firestore,
     memoryDb,
+    onWeb,
     storedChatHistory,
 )
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
@@ -410,7 +411,7 @@ class TestRun:
         assert ran == ["guard"]
         assert pinecone.searches == []
         [guardSent] = models["guard"].received
-        assert textsOf(guardSent) == [GUARD_PROMPT, QUESTION]
+        assert textsOf(guardSent) == [onWeb(GUARD_PROMPT), QUESTION]
         assert storedChatHistory(firestore, CONVO_ID)["chat_history"] == {}
 
     def testSupportAnswersFromTheRagAndItsAnswerGoesOut(
@@ -432,7 +433,11 @@ class TestRun:
         assert [tool["function"]["name"] for tool in tools] == [RAG_TOOL_NAME]
         assert settings == {}
         firstSent, secondSent = support.received
-        assert textsOf(firstSent) == [SUPPORT_PROMPT, QUESTION, PASSED]
+        assert textsOf(firstSent) == [
+            onWeb(SUPPORT_PROMPT),
+            QUESTION,
+            PASSED,
+        ]
         found = secondSent[-1]
         assert isinstance(found, ToolMessage)
         assert found.tool_call_id == "search-1"
@@ -590,7 +595,7 @@ class TestChatHistory:
 
         [supportSent] = models["support"].received
         assert textsOf(supportSent) == [
-            SUPPORT_PROMPT,
+            onWeb(SUPPORT_PROMPT),
             QUESTION,
             ANSWER,
             "How long?",
@@ -881,8 +886,8 @@ class TestAgentDetails:
             for nodeId, model in models.items()
             if model.received
         }
-        assert prompts["guard"] == "Guard Acme's chat."
-        assert prompts["support"] == (
+        assert prompts["guard"] == onWeb("Guard Acme's chat.")
+        assert prompts["support"] == onWeb(
             "You are Alex, a customer support representative, of Acme, as "
             "Acme Sales Bot: Answers Acme's delivery questions. Tone: "
             "Polite and very courteous."

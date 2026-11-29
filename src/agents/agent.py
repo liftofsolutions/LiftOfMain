@@ -56,7 +56,7 @@ Its life
 What nodes keep
 ---------------
 
-Nodes keep two things in the run's state, each as they will:
+Nodes keep three things in the run's state, each as they will:
 
 * `chatHistory` - what is remembered of the conversation, a plain dict.
   A query names its conversation by a `convoId`, and a copy of its chat
@@ -73,6 +73,12 @@ Nodes keep two things in the run's state, each as they will:
   `{"nodeDetails": {nodeId: {key: value}}}`, merged into what is there.
   They start empty each run, and are not saved. A node picking where
   the run goes next counts its picks there, `{"picks": {nodeId: n}}`.
+* `knowledgeGaps` - what the business's information lacked to answer
+  the turn, each `{"question", "what_to_add"}`, as a knowledge gap
+  node finds them: added to, never replaced. Once the run is
+  answered, they are saved under the agent, in the conversation's
+  document, as the chat history is saved - at once, each logged if
+  Firestore refuses it; a query of no conversation saves neither.
 
 A `chat_history` node keeps the conversation in `chatHistory`, in the
 shape every chat model node reads - its summary, and its messages - and
@@ -158,6 +164,7 @@ What cannot run is refused as it is built, with no node left reserved:
 import asyncio
 import copy
 import logging
+import operator
 from typing import Annotated, NamedTuple
 
 from langgraph.errors import GraphRecursionError
@@ -180,6 +187,7 @@ from agents.nodes import (
     NodeBase,
     OutputNode,
 )
+from agents.nodes.channelFormat import WEB
 from agents.nodes.chatModelNode import PICK_LIMITS
 from agents.nodes.promptTemplate import AGENT_DETAILS
 from LLM import USAGE_LOG
@@ -206,11 +214,13 @@ class AgentNotRunnableError(RuntimeError):
 
 
 class Reply(NamedTuple):
-    """An agent's answer, and the id of the conversation it was given in,
-    if any."""
+    """An agent's answer, the id of the conversation it was given in,
+    if any, and the options it offers to tap - its channel's output
+    node sends them as buttons."""
 
     answer: str
     convoId: str | None
+    options: tuple[str, ...] = ()
 
 
 def mergeNodeDetails(
@@ -230,6 +240,9 @@ class AgentState(MessagesState):
     chat history and each node's details."""
 
     inputMessage: str
+    # The channel the message came in on, and the answer is read on:
+    # web, or a provider's - see `agents.nodes.channelFormat`.
+    channel: str
     # The last reply of a node that answers; once the run goes out, its
     # answer.
     answer: str
@@ -238,6 +251,9 @@ class AgentState(MessagesState):
     chatHistory: dict
     # Each node's own details for the run, by its id; not saved.
     nodeDetails: Annotated[dict[str, dict], mergeNodeDetails]
+    # What the business's information lacked to answer the turn, as
+    # nodes find it: added to; saved after the run.
+    knowledgeGaps: Annotated[list[dict], operator.add]
 
 
 def mergeConfig(base: dict, override: dict) -> dict:
@@ -557,9 +573,16 @@ class Agent:
         template has it, enabled, on one of its nodes."""
         return triggerId in self.triggerIds
 
-    async def query(self, message: str, convoId: str | None = None) -> Reply:
+    async def query(
+        self,
+        message: str,
+        convoId: str | None = None,
+        channel: str = WEB,
+    ) -> Reply:
         """The agent's answer to `message`, in the conversation `convoId`
-        if one is named, and that id: given as soon as the run has it.
+        if one is named, and that id: given as soon as the run has it,
+        written for `channel`, the one it came in on, with any options
+        it offers.
 
         The run starts at once, in a task of its own, and the
         conversation's chat history - a copy, empty the first time, or
@@ -582,28 +605,32 @@ class Agent:
                 f"Agent {self.agentId!r} is not built."
             )
         reply = asyncio.get_running_loop().create_future()
-        run = asyncio.create_task(self._runAndSave(message, convoId, reply))
+        run = asyncio.create_task(
+            self._runAndSave(message, convoId, reply, channel)
+        )
         self.runs.add(run)
         run.add_done_callback(self.runs.discard)
         # Shielded: a query cancelled while it waits leaves the run to go
         # on, and save.
-        answer = await asyncio.shield(reply)
-        return Reply(answer, convoId)
+        answer, options = await asyncio.shield(reply)
+        return Reply(answer, convoId, tuple(options))
 
     async def _runAndSave(
         self,
         message: str,
         convoId: str | None,
         reply: asyncio.Future,
+        channel: str = WEB,
     ) -> None:
-        """Run the graph on `message`, its chat history loading meanwhile,
+        """Run the graph on `message`, come in on `channel`, its chat
+        history loading meanwhile,
         giving `reply` its answer as the run replies, then save the chat
-        history it ends with, in the conversation `convoId` if one is
-        named.
+        history and the knowledge gaps it ends with, at once, in the
+        conversation `convoId` if one is named.
 
         A failure before the reply is the reply's; one after it is logged,
         and saves nothing. A save Firestore refuses is logged too: the
-        cache has the history already.
+        cache has the history already; the gaps are not kept.
         """
         RUN_REPLY.set(reply)
         chatHistory: dict = {}
@@ -614,7 +641,7 @@ class Agent:
             )
         RUN_CHAT_HISTORY.set(loading)
         try:
-            state = await self._run(message, chatHistory)
+            state = await self._run(message, chatHistory, channel)
             if loading is not None:
                 # Loaded before it is saved, even if no node read it.
                 await loading
@@ -636,15 +663,41 @@ class Agent:
                 reply.cancel()
         if convoId is None:
             return
+        await asyncio.gather(
+            self._saveChatHistory(convoId, state["chatHistory"]),
+            self._saveKnowledgeGaps(convoId, state["knowledgeGaps"]),
+        )
+
+    async def _saveChatHistory(self, convoId: str, chatHistory: dict) -> None:
+        """Save the conversation's chat history; a save Firestore
+        refuses is logged, as the cache has it already."""
         try:
             await agentStore.saveChatHistory(
-                self.agentId, self.projectId, convoId, state["chatHistory"]
+                self.agentId, self.projectId, convoId, chatHistory
             )
         except Exception:
             LOGGER.exception(
                 "Agent %s's chat history of conversation %s is cached, but "
                 "Firestore did not save it; its next save writes it whole.",
                 self.agentId,
+                convoId,
+            )
+
+    async def _saveKnowledgeGaps(self, convoId: str, gaps: list[dict]) -> None:
+        """Save the turn's knowledge gaps in the conversation, if it has
+        any; a save Firestore refuses is logged, and they are not kept."""
+        if not gaps:
+            return
+        try:
+            await agentStore.saveKnowledgeGaps(
+                self.agentId, self.projectId, convoId, gaps
+            )
+        except Exception:
+            LOGGER.exception(
+                "Agent %s's %s knowledge gaps of conversation %s were not "
+                "saved: Firestore refused them.",
+                self.agentId,
+                len(gaps),
                 convoId,
             )
 
@@ -661,9 +714,11 @@ class Agent:
         self.triggerIds.clear()
         LOGGER.debug("Destroyed agent %s.", self.agentId)
 
-    async def _run(self, message: str, chatHistory: dict) -> dict:
+    async def _run(
+        self, message: str, chatHistory: dict, channel: str = WEB
+    ) -> dict:
         """The state a run of the graph on `message` ends with, coming in
-        with `chatHistory`.
+        on `channel` with `chatHistory`.
 
         Raises:
             AgentNotRunnableError: If the run goes on past MAX_RUN_STEPS
@@ -673,8 +728,10 @@ class Agent:
             return await self.graph.ainvoke(
                 {
                     "inputMessage": message,
+                    "channel": channel,
                     "chatHistory": chatHistory,
                     "nodeDetails": {},
+                    "knowledgeGaps": [],
                 },
                 config={"callbacks": [USAGE_LOG]},
             )
