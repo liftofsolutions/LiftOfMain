@@ -120,7 +120,7 @@ class FastSupportNode(OpenAIChatNode):
             AIMessage("", tool_calls=[search]),
             ToolMessage(found, tool_call_id=EARLY_SEARCH_ID),
         ]
-        answered = await self._answerWithSearches(
+        answered = await self._answerWithTools(
             [*await self._messagesFor(state), *searched]
         )
         added = [*searched, *answered]

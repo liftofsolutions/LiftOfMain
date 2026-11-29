@@ -55,7 +55,7 @@ nodes           1 ── 0..N  triggers
 
 | category | Examples (`handler`) | Role |
 |---|---|---|
-| `chat_model` | `anthropic_chat`, `openai_chat`, `gemini_chat` | The model; `config` holds model, temperature, `system_prompt` (a base prompt, `{{persona}}` and the agent's other details filled in) |
+| `chat_model` | `anthropic_chat`, `openai_chat`, `gemini_chat` | The model; `config` holds model, temperature, `system_prompt` (a base prompt, `{{persona}}` and the agent's other details filled in), `rag_search`, `calculator` (a `calculate` tool for exact arithmetic) |
 | `tool` | `tavily_search`, `http_api` | Called by the model while processing |
 | `io` | `whatsapp`, `email`, `line`, `cron` | Receives events (via triggers) and sends messages |
 | `memory` | `chat_history` | Keeps the conversation's chat history, summarised once it grows long |

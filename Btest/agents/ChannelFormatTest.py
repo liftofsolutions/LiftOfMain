@@ -5,8 +5,9 @@ written for the channel it is read on - and an agent's run on each.
    is, however it is cased - and hands back the options, in order;
    `optionsFor` fits them to a channel: cut to 20 characters, each once,
    no more than the channel takes - none on the web.
-2. `formatOf` tells a model how the web, WhatsApp and LINE show a reply;
-   nothing, of a channel not known.
+2. `formatOf` tells a model how the web, WhatsApp and LINE show a reply,
+   and on each that a reply may run to about 300 tokens and must keep
+   technical terms of the agent out; nothing, of a channel not known.
 3. A run: its chat model is told how its channel shows a reply, after
    its prompt - the web's, unless a provider's - and the reply comes back
    without its options line, the options beside it.
@@ -35,6 +36,9 @@ from AgentManagerTest import (  # noqa: F401
 from agents.nodes.channelFormat import (
     LINE,
     MAX_OPTION_LENGTH,
+    MAX_REPLY_TOKENS,
+    NO_TECHNICAL_TERMS,
+    REPLY_LENGTH,
     WEB,
     WHATSAPP,
     formatOf,
@@ -122,6 +126,17 @@ class TestFormatOf:
     @pytest.mark.parametrize("channel", ["email", "", None])
     def testAChannelNotKnownSaysNothing(self, channel):
         assert formatOf(channel) == ""
+
+    @pytest.mark.parametrize("channel", [WEB, WHATSAPP, LINE])
+    def testEachChannelKeepsTechnicalTermsOut(self, channel):
+        assert formatOf(channel).endswith(f" {NO_TECHNICAL_TERMS}")
+        assert "internal id" in NO_TECHNICAL_TERMS
+
+    @pytest.mark.parametrize("channel", [WEB, WHATSAPP, LINE])
+    def testEachChannelAllowsAReplyOfUpTo300Tokens(self, channel):
+        assert f" {REPLY_LENGTH} " in formatOf(channel)
+        assert MAX_REPLY_TOKENS == 300
+        assert "about 300 tokens" in REPLY_LENGTH
 
     def testOnlyTheProvidersOfferOptions(self):
         assert "[[options:" not in formatOf(WEB)

@@ -39,6 +39,9 @@ config picks:
   on DeepSeek - false
   to answer without thinking, which its forced tool calls, as a node
   picking where a run goes makes them, need.
+* `calculator` - optional; true lets the model work out arithmetic
+  with CALCULATOR_TOOL, exactly, as `agents.nodes.calculator` does,
+  and tells it, after its prompt, to work out every sum so.
 * `rag_search` - optional; true lets the model search the agent's
   knowledge base, the rag its record names, which the agent hands the
   node as it reserves it, in `rag`: `{"project_id", "rag_id"}`.
@@ -60,10 +63,11 @@ every message in the state; it adds the model's answer to `messages`,
 and keeps it as the run's `answer`, until a node answers after it.
 
 A node with `rag` binds RAG_TOOL: the model may search the rag, a query
-at a time, and answers from what it found. Each search, and its result,
-is added to `messages` before the answer, so the nodes after it read
-what the answer was made of. A model still searching after MAX_SEARCHES
-rounds is asked to answer with what it has.
+at a time, and answers from what it found; a node with `calculator`
+binds CALCULATOR_TOOL too, or alone. Each call of a tool, and its
+result, is added to `messages` before the answer, so the nodes after
+it read what the answer was made of. A model still calling tools
+after MAX_TOOL_ROUNDS rounds is asked to answer with what it has.
 
 `choose` sends the same, for a node with several edges out, and has the
 model answer as structured output, in the shape `nextStepOf` gives: its
@@ -95,6 +99,12 @@ from langchain_core.messages import (
 from langgraph.types import Command
 from pydantic import BaseModel, Field, create_model
 
+from agents.nodes.calculator import (
+    CALCULATOR_ABOUT,
+    CALCULATOR_TOOL,
+    CALCULATOR_TOOL_NAME,
+    calculate,
+)
 from agents.nodes.channelFormat import formatOf
 from agents.nodes.chatHistoryNode import historyMessagesOf, summaryOf
 from agents.nodes.credential import Credential
@@ -148,7 +158,11 @@ RAG_TOOL = {
         },
     },
 }
-MAX_SEARCHES = 3
+# The rounds of tool calls - searches, sums - a model may make before
+# it answers: a sum that needs a search's figure takes a round each.
+MAX_TOOL_ROUNDS = 5
+# The config key that gives a node the calculator.
+CALCULATOR = "calculator"
 NOTHING_FOUND = "Nothing in the knowledge base answers it."
 
 
@@ -218,6 +232,8 @@ class ChatModelNode(NodeBase):
         self.systemPrompt = self.filledPrompt(
             self.config.get("system_prompt") or self.chatModel.systemPrompt
         )
+        if self.config.get(CALCULATOR):
+            self.systemPrompt = f"{self.systemPrompt}\n\n{CALCULATOR_ABOUT}"
 
     def filledPrompt(self, prompt: str) -> str:
         """`prompt`, its placeholders filled in with the agent's
@@ -251,35 +267,63 @@ class ChatModelNode(NodeBase):
 
     async def __call__(self, state: dict) -> dict:
         """Add the model's answer to the conversation in `messages` - its
-        searches before it, if it has a rag - and keep it as the run's
-        answer."""
+        calls of its tools before it, if it has any - and keep it as the
+        run's answer."""
         messages = await self._messagesFor(state)
-        if self.config.get("rag"):
-            added = await self._answerWithSearches(messages)
+        if self.toolsOf():
+            added = await self._answerWithTools(messages)
         else:
             added = [await self.chatModel.llm.ainvoke(messages)]
         return {"messages": added, "answer": added[-1].text}
 
-    async def _answerWithSearches(
+    def toolsOf(self) -> list[dict]:
+        """The tools its model may call: RAG_TOOL, with a rag to search,
+        and CALCULATOR_TOOL, with the calculator."""
+        tools = []
+        if self.config.get("rag"):
+            tools.append(RAG_TOOL)
+        if self.config.get(CALCULATOR):
+            tools.append(CALCULATOR_TOOL)
+        return tools
+
+    async def _answerWithTools(
         self, messages: list[BaseMessage]
     ) -> list[BaseMessage]:
-        """The model's searches of the rag, each with what it found, then
-        its answer: the messages it adds to `messages`."""
+        """The model's calls of its tools, each with its result, then its
+        answer: the messages it adds to `messages`."""
+        tools = self.toolsOf()
         added: list[BaseMessage] = []
-        searcher = self.chatModel.llm.bind_tools([RAG_TOOL])
-        for _ in range(MAX_SEARCHES):
-            answer = await searcher.ainvoke([*messages, *added])
+        caller = self.chatModel.llm.bind_tools(tools)
+        for _ in range(MAX_TOOL_ROUNDS):
+            answer = await caller.ainvoke([*messages, *added])
             added.append(answer)
             if not answer.tool_calls:
                 return added
             for toolCall in answer.tool_calls:
-                found = await self._search(toolCall)
-                added.append(ToolMessage(found, tool_call_id=toolCall["id"]))
-        answerer = self.chatModel.llm.bind_tools(
-            [RAG_TOOL], tool_choice="none"
-        )
+                result = await self._callTool(toolCall)
+                added.append(
+                    ToolMessage(result, tool_call_id=toolCall["id"])
+                )
+        answerer = self.chatModel.llm.bind_tools(tools, tool_choice="none")
         added.append(await answerer.ainvoke([*messages, *added]))
         return added
+
+    async def _callTool(self, toolCall: dict) -> str:
+        """What a call of one of its tools gives, as the model reads it:
+        a search's parts found, a sum's value - or, for a tool it does
+        not have, that it has none."""
+        if toolCall["name"] == CALCULATOR_TOOL_NAME and self.config.get(
+            CALCULATOR
+        ):
+            expression = toolCall["args"].get("expression")
+            result = calculate(expression)
+            LOGGER.info(
+                "Node %r calculated %r: %s", self.name, expression, result
+            )
+            return result
+        if toolCall["name"] == RAG_TOOL_NAME and self.config.get("rag"):
+            return await self._search(toolCall)
+        return f"No tool {toolCall['name']!r}; call one you were given."
 
     async def _search(self, toolCall: dict) -> str:
         """What the rag holds for the query of `toolCall`, as the model

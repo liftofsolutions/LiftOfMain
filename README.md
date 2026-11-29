@@ -196,11 +196,17 @@ ones: ten agents at most, the least recently used let go first.
 
 | Handler | Does |
 | --- | --- |
-| `openai_chat`, `gemini_chat`, `deepseek_chat`, `xai_chat` | Answer the conversation; with `rag_search`, search the agent's rag |
+| `openai_chat`, `gemini_chat`, `deepseek_chat`, `xai_chat` | Answer the conversation; with `rag_search`, search the agent's rag; with `calculator`, work every sum out exactly |
 | `openai_guard` | Passes a message on to support, or turns it away with its own reply, and searches the rag as it picks |
 | `chat_history` | Keeps the conversation's turns, summarised once they grow long |
 | `openai_knowledge_gap` | After the reply, finds what the business's information lacked to answer it |
 | `whatsapp`, `line` | Io nodes: receive a provider's events through a trigger, and send the answers back |
+
+A chat model with `calculator: true` calls a `calculate` tool for every
+sum - totals, discounts, prices per person - as many times as a
+calculation takes. It is worked out on this server, exactly, in
+decimals; only arithmetic is read - numbers, operators, brackets,
+`round`, `abs`, `min` and `max` - never run as code.
 
 A typical customer agent runs `input -> guard -> support -> gaps ->
 history -> output`, the guard sending what it turns away straight to

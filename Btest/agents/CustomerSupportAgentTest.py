@@ -79,8 +79,13 @@ from agents.agentStore import (
     NODE_TYPES,
 )
 from agents.nodes import INPUT_NODE_ID, OUTPUT_NODE_ID
+from agents.nodes.calculator import CALCULATOR_ABOUT
 from agents.nodes import chatHistoryNode
-from agents.nodes.chatModelNode import RAG_TOOL_NAME, SUMMARY_ABOUT
+from agents.nodes.chatModelNode import (
+    MAX_TOOL_ROUNDS,
+    RAG_TOOL_NAME,
+    SUMMARY_ABOUT,
+)
 from config import ServerConfig
 from DbAdapters import QueryMatch
 from documentProcessing import service as ragService
@@ -493,7 +498,9 @@ class TestRun:
     def testModelStillSearchingIsAskedToAnswerWithWhatItHas(
         self, supportManager, pinecone
     ):
-        searches = [searchFor(f"query {index}") for index in range(3)]
+        searches = [
+            searchFor(f"query {index}") for index in range(MAX_TOOL_ROUNDS)
+        ]
 
         answer, models = ask(
             supportManager,
@@ -505,7 +512,7 @@ class TestRun:
         )
 
         assert answer == ANSWER
-        assert len(pinecone.searches) == 3
+        assert len(pinecone.searches) == MAX_TOOL_ROUNDS
         settings = [settings for _, settings in models["support"].bindings]
         assert settings == [{}, {"tool_choice": "none"}]
 
@@ -908,3 +915,57 @@ class TestAgentDetails:
 
         for node in agent.nodes:
             assert node.config["agent"] == {"name": "Acme Sales Bot"}
+
+
+def calculationOf(expression: str, callId: str = "calc-1") -> AIMessage:
+    """A model's answer that works `expression` out with the calculator."""
+    return AIMessage(
+        "",
+        tool_calls=[
+            {
+                "name": "calculate",
+                "args": {"expression": expression},
+                "id": callId,
+            }
+        ],
+    )
+
+
+class TestCalculator:
+    """Support with the calculator, working a sum out as it answers."""
+
+    def testSupportWorksASumOutAndAnswersFromIt(
+        self, supportManager, firestore
+    ):
+        nodes = buildSupportNodes(support={"calculator": True})
+        firestore.put(
+            AGENT_TEMPLATES, buildSupportTemplate() | {"nodes": nodes}
+        )
+
+        answer, models = ask(
+            supportManager,
+            {
+                "guard": [(PASSED, "support")],
+                "support": [
+                    calculationOf("2 * 1999 + 1499"),
+                    AIMessage(ANSWER),
+                ],
+                "review": [(LOOKS_RIGHT, "history")],
+            },
+        )
+
+        assert answer == ANSWER
+        support = models["support"]
+        [(tools, settings)] = support.bindings
+        assert settings == {}
+        assert [tool["function"]["name"] for tool in tools] == [
+            RAG_TOOL_NAME,
+            "calculate",
+        ]
+        firstSent, secondSent = support.received
+        assert firstSent[0].text == onWeb(
+            f"{SUPPORT_PROMPT}\n\n{CALCULATOR_ABOUT}"
+        )
+        worked = secondSent[-1]
+        assert isinstance(worked, ToolMessage)
+        assert (worked.tool_call_id, worked.text) == ("calc-1", "5497")

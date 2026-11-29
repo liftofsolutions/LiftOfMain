@@ -8,7 +8,10 @@ written for it.
 A run knows the channel it came in on, in its state's `channel`: WEB, a
 query; or the provider of a trigger's message - WHATSAPP, LINE. Every
 chat model node tells its model how that channel shows a reply, after
-its system prompt, `formatOf`:
+its system prompt, `formatOf` - and, on every channel, that a reply may
+run to about MAX_REPLY_TOKENS when the question needs it, REPLY_LENGTH;
+and to keep to plain words, never a technical term of how the agent
+works nor an id of it, NO_TECHNICAL_TERMS:
 
 * web - Markdown, as the web chat renders it.
 * whatsapp - WhatsApp's own formatting, `*bold*` and `_italic_`, no
@@ -60,6 +63,25 @@ OPTIONS_ABOUT = (
     "[[options: First | Second | Third]], each {length} characters at "
     "most; leave it out when nothing is to be picked."
 )
+# The longest a reply to a customer may run, in tokens, as a model is
+# told on every channel - a guide, not a cap.
+MAX_REPLY_TOKENS = 300
+REPLY_LENGTH = (
+    "Answer as fully as the question needs: a reply may run up to about "
+    f"{MAX_REPLY_TOKENS} tokens (some {MAX_REPLY_TOKENS * 3 // 4} words), "
+    "and a simple question still gets a short one."
+)
+# What a reply to a customer keeps out, on every channel: how the agent
+# behind it works.
+NO_TECHNICAL_TERMS = (
+    "Talk to the customer in plain, everyday words, as a person would. "
+    "Never use technical terms about yourself or how this chat works "
+    "behind the scenes - no agent, node, tool, search, system, prompt, "
+    "instructions, model, knowledge base, database, document, chunk or "
+    "API - and never write an internal id, code name or value. A "
+    "product's own terms - a spec, a feature - are fine where they help, "
+    "and so is saying you are an AI assistant, if sincerely asked."
+)
 # How each channel shows a reply, as a model reads it.
 CHANNEL_FORMATS = {
     WEB: (
@@ -93,9 +115,12 @@ CHANNEL_FORMATS = {
 
 
 def formatOf(channel: str | None) -> str:
-    """How `channel` shows a reply, for a model; nothing, for a channel
-    not known, or none."""
-    return CHANNEL_FORMATS.get(channel or "", "")
+    """How `channel` shows a reply, for a model, then REPLY_LENGTH and
+    NO_TECHNICAL_TERMS; nothing, for a channel not known, or none."""
+    channelFormat = CHANNEL_FORMATS.get(channel or "")
+    if not channelFormat:
+        return ""
+    return f"{channelFormat} {REPLY_LENGTH} {NO_TECHNICAL_TERMS}"
 
 
 def splitOptions(reply: str) -> tuple[str, list[str]]:
