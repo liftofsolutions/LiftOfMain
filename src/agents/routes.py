@@ -12,9 +12,11 @@ An agent is for public use, so it is asked under its project, with no
 account:
 
     POST /agents/{projectId}/{agentId}/query   the agent's answer
+    POST /agents/{agentId}/warmup              have it ready, by id alone
 
-There is no start and no stop: a query builds the agent if it is not
-kept. A query may name its conversation by a `convoId`, and goes on
+There is no stop: a query builds the agent if it is not kept, and a
+warm-up builds it ahead of the query - `available` if kept, `creating`
+if being built. A query may name its conversation by a `convoId`, and goes on
 with it - or starts it - keeping its chat history.
 
 The query URL is the agent's webhook too, for every provider, named by
@@ -46,6 +48,7 @@ from agents.model import (
     ProviderEventResponse,
     QueryAgentRequest,
     QueryAgentResponse,
+    WarmUpAgentResponse,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -130,6 +133,34 @@ def logResponse(
             "%s %s answered: %s", request.method, request.url.path, response
         )
     return response
+
+
+# Declared before `configureAgent`: its `/{accountUuid}/{projectId}`
+# would take `/{agentId}/warmup` too, as routes match in order.
+@router.post(
+    "/{agentId}/warmup",
+    response_model=WarmUpAgentResponse,
+    summary="Warm up an agent",
+    description=(
+        "Have the agent ready before its first message, by its id alone. "
+        "`available`: this server keeps it, and it answers at once, "
+        "however many queries it is running. `creating`: it is being "
+        "built in the background, and a query now waits for the same "
+        "build."
+    ),
+)
+async def warmUpAgent(request: Request, agentId: str) -> dict | JSONResponse:
+    """The agent, kept or being built, for anyone who asks."""
+    logRequest(request, {"agentId": agentId})
+    try:
+        warmed = await service.warmUpAgent(agentId)
+    except Exception:
+        LOGGER.exception("Warming up agent %s failed.", agentId)
+        return logResponse(
+            request,
+            errorResponse(STATUS_INTERNAL_ERROR, INTERNAL_ERROR_DETAIL),
+        )
+    return logResponse(request, toResponse(warmed))
 
 
 @router.post(

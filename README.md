@@ -124,6 +124,7 @@ only the project it belongs to.
 | `POST` | `/agents/{accountUuid}/{projectId}`                 | Make an agent, running a template |
 | `POST` | `/agents/{accountUuid}/{projectId}/{agentId}/rag`   | Give the agent's template a rag  |
 | `POST` | `/agents/{projectId}/{agentId}/query`               | The agent's answer to a message  |
+| `POST` | `/agents/{agentId}/warmup`                          | Have the agent ready: `available` if kept, `creating` if being built |
 | `POST` | `/agents/{projectId}/{agentId}/query?channel=whatsapp` | A WhatsApp event: taken at once, answered on WhatsApp |
 | `POST` | `/agents/{projectId}/{agentId}/query?channel=line` | A LINE event: taken at once, answered on LINE |
 
@@ -191,6 +192,53 @@ ones: ten agents at most, the least recently used let go first.
 | 409    | The agent is paused, cannot be built, or ran past 25 steps |
 | 422    | The message is empty, or the `convoId` is not a UUID       |
 | 500    | Anything else; the details go to the log                   |
+
+#### Warming up an agent
+
+An agent that isn't kept is built when its first message arrives: its
+records are read, its nodes and their chat models are made, and its
+graph is compiled. That customer waits for the build on top of the
+answer. On the test agents, the first message took about 11-12 s, against
+4-6 s once the agent was kept. The first agent built in a fresh server
+process also waits 4-5 s while the model libraries load.
+
+An agent is cold again whenever this process no longer keeps it: after a
+deploy or restart, on a new instance, or once ten other agents have been
+used since and it was let go. A warm-up builds it before anyone is
+waiting, so the first message is answered as fast as the rest.
+
+```
+POST /agents/{agentId}/warmup        no body; the agent's id alone
+```
+
+```json
+{"agentId": "5c7d2e18-...", "status": "creating"}
+```
+
+| Status | Means |
+| --- | --- |
+| `available` | This process keeps the agent, and it answers at once |
+| `creating` | It is being built in the background; ask again for `available` |
+
+The call answers at once and never waits for the build. A message sent
+while the agent is `creating` waits for that same build rather than
+starting another, and warm-ups at once share it too. A build that fails
+is logged, and the next warm-up or message tries again. The project is
+read from the agent's record, so only the id is needed. A missing or
+deleted agent is 404; one that isn't active, a paused one say, is 409,
+and nothing is built.
+
+A busy agent is `available` too. One kept agent answers any number of
+messages at once: each run has its own message, chat history and reply,
+and its nodes keep nothing of a run, so no second agent is built for it.
+Two messages of the same conversation at once still race to save its
+history ([#19](https://github.com/liftofsolutions/LiftOfMain/issues/19)).
+
+Call it where a conversation is about to start: when the chat widget
+opens, on a deploy for the agents in use, or before a campaign sends
+customers to a WhatsApp or LINE number. It readies only the process it
+reaches, so behind several workers or instances, warm each one or route
+an agent's traffic to the same one.
 
 #### Nodes
 

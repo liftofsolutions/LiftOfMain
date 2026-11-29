@@ -6,6 +6,7 @@
     )
     await configureRag(accountUuid, projectId, agentId, ragId)
     await queryAgent(projectId, agentId, "Do you deliver to Pune?")
+    await warmUpAgent(agentId)    # {"agentId": ..., "status": "creating"}
 
 Configuring is for a member of the project, as `checkAccess` checks it
 for the rag endpoints: the account must exist, the project must be
@@ -37,6 +38,10 @@ the agent keeps the conversation's chat history between its answers;
 one that names none is of no conversation. An agent the project does not
 have is answered as not found, one that cannot run - paused, say - as a
 conflict.
+
+Anyone may warm an agent up too, by its id alone, `warmUpAgent`, so it
+is built before its first message: `available` if this process keeps
+it, `creating` if it starts building it, in the background.
 
 A provider - WhatsApp, LINE - reaches an agent at its query URL too,
 naming itself: `receiveProviderEvent` takes its event, answered in the
@@ -262,6 +267,33 @@ async def queryAgent(
         "convoId": reply.convoId,
         "answer": reply.answer,
     }
+
+
+async def warmUpAgent(agentId: str) -> dict:
+    """Have the agent `agentId` ready to answer, for anyone who asks, by
+    its id alone: its project is read from its record, cached. The agent
+    is available if this process keeps it, busy or not, or else being
+    created, in the background - see `AgentManager.warmUp`. A missing or
+    deleted agent is not found; one that is not active cannot run, a
+    conflict, and nothing is built for it."""
+    record = await agentStore.fetchAgent(agentId)
+    if record is None or record.get("deleted_at") is not None:
+        return errorResult(ERROR_NOT_FOUND, f"There is no agent {agentId!r}.")
+    status = record.get("status")
+    if status != AGENT_STATUS_ACTIVE:
+        return errorResult(
+            ERROR_CONFLICT,
+            f"Agent {agentId!r} is {status}; only an active agent runs.",
+        )
+    projectId = record["project_id"]
+    try:
+        warmed = getAgentManager().warmUp(projectId, agentId)
+    except AgentNotFoundError as error:
+        return errorResult(ERROR_NOT_FOUND, str(error))
+    LOGGER.info(
+        "Warmed up agent %s of project %s: %s.", agentId, projectId, warmed
+    )
+    return {"agentId": agentId, "status": warmed}
 
 
 def providerErrorOf(error: Exception) -> dict:

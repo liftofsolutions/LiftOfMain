@@ -1,5 +1,6 @@
 """Request and response models for the agent endpoints."""
 
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
@@ -120,6 +121,15 @@ class ProviderEventResponse(BaseModel):
 
     status: str
     messages: int
+
+
+class WarmUpAgentResponse(BaseModel):
+    """What a warm-up found the agent: `available` - kept, answering at
+    once, however many queries it is running - or `creating`, being
+    built in the background."""
+
+    agentId: str
+    status: Literal["available", "creating"]
 
 
 class QueryAgentResponse(BaseModel):

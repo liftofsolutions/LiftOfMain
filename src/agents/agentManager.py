@@ -4,14 +4,22 @@
     reply = await getAgentManager().query(
         projectId, agentId, "And then?", convoId
     )
+    status = getAgentManager().warmUp(projectId, agentId)  # "available"
 
 `query` answers a message with the agent `agentId` of `projectId`, which
 `getAgent` hands it: the agent kept, used as it is, else one loaded -
 read from its record and built - and kept; in the conversation named,
-if any. An agent is never started or stopped as a step of its own: it
-is loaded when a query needs it and none is kept. It is loaded once:
-queries at once for an agent not kept all wait on the one load, rather
-than each loading it.
+if any. An agent is never stopped as a step of its own, and is loaded
+when a query needs it and none is kept - or ahead of its queries, by
+`warmUp`, which answers AGENT_AVAILABLE for an agent kept and
+AGENT_CREATING for one it starts loading, in the background. It is
+loaded once: queries and warm-ups at once for an agent not kept all
+share the one load, rather than each loading it.
+
+One kept agent answers any number of queries at once: each run has a
+state of its own - its message, its conversation's chat history, its
+reply - and its nodes keep nothing of a run, so a busy agent is
+available, and no second one is ever built for it.
 
 An agent is a big object - its graph, and its nodes with their models -
 so the manager keeps up to `maxAgents` of them - MAX_AGENTS unless it is
@@ -47,6 +55,10 @@ LOGGER = logging.getLogger(__name__)
 # Agents kept; past this, the least recently used is dropped, to be
 # destroyed.
 MAX_AGENTS = 10
+# What a warm-up finds an agent: kept, so it answers at once; or not, so
+# it is being built.
+AGENT_AVAILABLE = "available"
+AGENT_CREATING = "creating"
 
 
 class AgentManager:
@@ -77,34 +89,76 @@ class AgentManager:
             AgentNotRunnableError: If the agent, or its template, cannot
                 be run as it is.
         """
-        key = (projectId, agentId)
         while True:
-            agent = self.agents.get(agentId)
+            agent = self._keptAgent(projectId, agentId)
             if agent is not None:
-                if agent.projectId != projectId:
-                    raise AgentNotFoundError(
-                        f"Project {projectId!r} has no agent {agentId!r}."
-                    )
-                self.agents.move_to_end(agentId)
                 return agent
-
-            load = self.loading.get(key)
-            if load is None:
-                load = asyncio.create_task(
-                    self._loadAndKeep(projectId, agentId)
-                )
-                load.add_done_callback(functools.partial(self._forgetLoad, key))
-                self.loading[key] = load
             # Shielded: a query cancelled while it waits leaves the load
             # to the others. Once loaded, the agent is looked up again: it
             # may have been dropped while this one waited.
-            await asyncio.shield(load)
+            await asyncio.shield(self._loadOf(projectId, agentId))
+
+    def warmUp(self, projectId: str, agentId: str) -> str:
+        """Have the agent `agentId` of `projectId` ready for its queries:
+        AGENT_AVAILABLE if it is kept, now the most recently used; else
+        AGENT_CREATING, its load started in the background, or the load
+        under way joined. Nothing waits on it here: a load that fails is
+        logged, and the next warm-up or query tries again.
+
+        A kept agent is available however many queries it is running:
+        each run has a state of its own, so one agent answers them all,
+        and no second one is built.
+
+        Raises:
+            AgentNotFoundError: If the agent kept is of another project.
+        """
+        if self._keptAgent(projectId, agentId) is not None:
+            return AGENT_AVAILABLE
+        self._loadOf(projectId, agentId)
+        return AGENT_CREATING
+
+    def _keptAgent(self, projectId: str, agentId: str) -> Agent | None:
+        """The agent `agentId`, if kept, now the most recently used.
+
+        Raises:
+            AgentNotFoundError: If the agent kept is of another project.
+        """
+        agent = self.agents.get(agentId)
+        if agent is None:
+            return None
+        if agent.projectId != projectId:
+            raise AgentNotFoundError(
+                f"Project {projectId!r} has no agent {agentId!r}."
+            )
+        self.agents.move_to_end(agentId)
+        return agent
+
+    def _loadOf(self, projectId: str, agentId: str) -> asyncio.Task:
+        """The load of the agent under way, started now if none is. It is
+        held in `loading` until done, so it is never collected while it
+        runs, though nothing awaits it."""
+        key = (projectId, agentId)
+        load = self.loading.get(key)
+        if load is None:
+            load = asyncio.create_task(self._loadAndKeep(projectId, agentId))
+            load.add_done_callback(functools.partial(self._forgetLoad, key))
+            self.loading[key] = load
+        return load
 
     def _forgetLoad(self, key: tuple[str, str], load: asyncio.Task) -> None:
         """Forget the load of `key` once it is done - loaded, failed or
         cancelled - so the next query of an agent not kept loads it
-        afresh. asyncio calls it with `load`, the task that is done."""
+        afresh; a failure is logged, as a warm-up awaits no load. asyncio
+        calls it with `load`, the task that is done."""
         self.loading.pop(key)
+        if not load.cancelled() and load.exception() is not None:
+            projectId, agentId = key
+            LOGGER.warning(
+                "Loading agent %s of project %s failed: %s",
+                agentId,
+                projectId,
+                load.exception(),
+            )
 
     async def _loadAndKeep(self, projectId: str, agentId: str) -> None:
         """Load the agent and keep it as the most recently used; past the
