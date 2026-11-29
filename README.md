@@ -1,11 +1,15 @@
-# LiftOfMain: rag service
+# LiftOfMain: rag and agent service
 
-A FastAPI service that turns a project's documents into a rag. A job
-downloads one document, reads it, and stores it:
+A FastAPI service with two parts:
 
-- up to 10,000 tokens: as plain text on the rag's record in Firestore;
-- more: as chunks in Pinecone, in the rag's own namespace, embedded by the
-  index.
+- **Rags.** A job downloads one of a project's documents, reads it, and
+  stores it: up to 10,000 tokens as plain text on the rag's record in
+  Firestore; more as chunks in Pinecone, in the rag's own namespace,
+  embedded by the index.
+- **Agents.** A project's chat agents, each a LangGraph graph of nodes
+  built from a template: chat models that search the agent's rag, a
+  guard, the chat history and a knowledge gap check. They answer on the
+  web, WhatsApp and LINE.
 
 Python 3.12, dependencies managed with [uv](https://docs.astral.sh/uv/).
 
@@ -34,7 +38,9 @@ environment wins over the file.
 | `RAG_UNRAR_TOOL`                 | Optional unrar to read `.rar` with        |
 
 `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY` and `XAI_API_KEY`
-are for the chat models in `src/LLM/`; no endpoint uses them yet.
+are the platform's keys for the agents' chat models (`src/LLM/`): every
+chat model node calls its provider with them. A WhatsApp or LINE
+node's own keys are in its config, not here.
 
 Rar files are read by an external tool. Windows has one (`tar.exe`); on
 Linux install `unrar` or `libarchive-tools`.
@@ -121,15 +127,29 @@ only the project it belongs to.
 | `POST` | `/agents/{projectId}/{agentId}/query?channel=whatsapp` | A WhatsApp event: taken at once, answered on WhatsApp |
 | `POST` | `/agents/{projectId}/{agentId}/query?channel=line` | A LINE event: taken at once, answered on LINE |
 
-An agent's query URL is its webhook too: with `channel`, the agent's io node of that provider - the node an
-enabled trigger points to - handles the call. An agent with none is `404 Page not found.`
+An agent's query URL is its webhook too: with `channel`, the agent's io
+node of that provider - the node an enabled trigger points to - handles
+the call. An agent with none is `404 Page not found.`
 
 ```json
-{"name": "Acme support", "templateId": "8f32ea63-..."}
+{
+  "name": "Acme support",
+  "templateId": "8f32ea63-...",
+  "description": "Answers Acme's delivery questions.",
+  "metadata": {
+    "persona": "Alex, a customer support representative",
+    "businessName": "Acme",
+    "serviceTone": "Polite and very courteous",
+    "primaryObjective": "Help customers resolve their needs"
+  }
+}
 ```
 
 Making an agent answers `{"agentId", "projectId", "templateId", "name",
-"status": "active"}`. The template is one of the project's, or a premade
+"description", "metadata", "status": "active", "nodes"}`. `description`
+and `metadata` are optional; `metadata` may also hold
+`secondaryObjective` and `marketResearchObjective`. The template is one
+of the project's, or a premade
 platform template, copied into the project for the agent. Giving it a
 rag, `{"ragId": "3700255f-..."}`, takes a ready rag of the project, for
 that agent alone: its nodes with `rag_search` search it, from its next
@@ -153,8 +173,8 @@ saved after every answer in `agent_memory` and cached in memory, so the
 next message reads it without going to Firestore. A message with no
 `convoId` - a cron agent's, say - is of no conversation, and nothing of
 it is kept. A `chat_history` node keeps the turns, and summarises them
-once they pass 10000 tokens; a chat model node with `rag_search` searches
-its agent's rag as it answers.
+once they pass its `summarise_after_tokens`, 10,000 unless set; a chat
+model node with `rag_search` searches its agent's rag as it answers.
 
 ```json
 {"message": "How long does it take?", "convoId": "6b0e3c1a-..."}
@@ -172,6 +192,65 @@ ones: ten agents at most, the least recently used let go first.
 | 422    | The message is empty, or the `convoId` is not a UUID       |
 | 500    | Anything else; the details go to the log                   |
 
+#### Nodes
+
+| Handler | Does |
+| --- | --- |
+| `openai_chat`, `gemini_chat`, `deepseek_chat`, `xai_chat` | Answer the conversation; with `rag_search`, search the agent's rag |
+| `openai_guard` | Passes a message on to support, or turns it away with its own reply, and searches the rag as it picks |
+| `chat_history` | Keeps the conversation's turns, summarised once they grow long |
+| `openai_knowledge_gap` | After the reply, finds what the business's information lacked to answer it |
+| `whatsapp`, `line` | Io nodes: receive a provider's events through a trigger, and send the answers back |
+
+A typical customer agent runs `input -> guard -> support -> gaps ->
+history -> output`, the guard sending what it turns away straight to
+`output`. Io nodes stay out of the graph.
+
+#### Prompts
+
+A chat model's `system_prompt` is a base prompt. It names the agent's
+details in double braces - `{{persona}}`, `{{businessName}}`,
+`{{name}}`, `{{description}}` - and each is filled in with the agent's
+own as it is built, so one template's prompt is each of its agents'
+own. A detail the agent lacks is left empty, and logged.
+
+#### Channels
+
+A run knows the channel its message came in on: `web` for a query,
+`whatsapp` or `line` for a provider's event. A node whose reply reaches
+the customer is told how that channel shows it:
+
+| Channel | Reply | Options to tap |
+| --- | --- | --- |
+| web | Markdown | none |
+| WhatsApp | WhatsApp's own `*bold*` and `_italic_`, no Markdown | up to 3 reply buttons |
+| LINE | plain text | up to 4 quick replies |
+
+A tapped option comes back as the customer's next message.
+
+#### Knowledge gaps
+
+An `openai_knowledge_gap` node judges each answer, after it has gone
+out, from the last five turns, the message and the answer - never the
+documents the search found. Where the answer had no details, stayed
+vague or answered only part, the business's information lacked
+something. Each gap is saved beside the chat history, under the agent:
+
+```
+agents/{agentId}/conversations/{convoId}
+  knowledge_gaps: {<gapId>: {question, what_to_add, created_at}}
+```
+
+#### Webhooks
+
+WhatsApp and LINE post their events to the agent's query URL, with
+`?channel=whatsapp` or `?channel=line`. Each event is checked by the
+provider's signature - `X-Hub-Signature-256` under the app secret,
+`X-Line-Signature` under the channel secret - and answered `200` at
+once; the agent answers its messages in the background. A provider's
+check of the webhook URL - WhatsApp's `GET` with `hub.challenge`,
+LINE's Verify - is answered by another server, not this one.
+
 ## Tests
 
 ```bash
@@ -188,9 +267,15 @@ scores; the full report and the server's log land in `Ptest/results/`.
 `Ptest/documentProcessing/dummyData.py` makes and removes its dummy account
 and project, and can be run on its own.
 
+`Ptest/agents/` drives agents the same way, on real models: a
+conversation, the guarded agent's answer and decline quality, judged by
+a model, a stress test and a single query's timing.
+
 ## More
 
 - [docs/](docs/README.md): architecture, database adapters, LLM, testing
+- [docs/routes.md](docs/routes.md): every route, its body, answers and
+  errors, and the agent webhooks
 - [db/agent-schema/](db/agent-schema/README.md): agents, their templates
   and the graphs those wire
 - [db/knowledge-schema/](db/knowledge-schema/README.md): the rag and job
