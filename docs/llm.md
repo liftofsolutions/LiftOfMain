@@ -70,7 +70,12 @@ Today each role has only the shared default. To give a provider or a model
 its own prompt, add it beside `default`; no code changes.
 
 Roles: `reviewer`, `chunker`, `summarizer`, `ragResponseEvaluator`,
-`chatAgent`.
+`chatAgent`, `topicDetector`. `topicDetector` is the one rag jobs use:
+`documentProcessing/topicDetector.py` sends it a file's numbered lines,
+after the topics and summaries it gave for the document's earlier files,
+and takes back its topic sections, each with a summary of at most three
+lines, and the lines of each list in it, as structured output. No
+section starts inside a list, and each list is kept whole in one chunk.
 
 ## API keys
 

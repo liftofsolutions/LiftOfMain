@@ -5,7 +5,12 @@ A FastAPI service with two parts:
 - **Rags.** A job downloads one of a project's documents, reads it, and
   stores it: up to 10,000 tokens as plain text on the rag's record in
   Firestore; more as chunks in Pinecone, in the rag's own namespace,
-  embedded by the index.
+  embedded by the index. A chat model first splits each file into topic
+  sections, told the topics of the files before it, and marks its lists;
+  each chunk keeps its topic, a summary of up to three lines, and its
+  lines. A list is never split: one longer than a chunk is kept whole and
+  logged. A file over 10,000 words is logged as one the rag may answer
+  from less well, and chunked all the same.
 - **Agents.** A project's chat agents, each a LangGraph graph of nodes
   built from a template: chat models that search the agent's rag, a
   guard, the chat history and a knowledge gap check. They answer on the
@@ -32,8 +37,8 @@ environment wins over the file.
 | `GCP_PROJECT_ID`                 | Google Cloud project holding Firestore    |
 | `FIRESTORE_DATABASE_ID`          | Firestore database name                   |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Service account key, from the repo root   |
-| `RAG_CHUNK_MAX_TOKENS`           | Chunk size in tokens: 500, at most 1500   |
-| `RAG_CHUNK_OVERLAP_TOKENS`       | Overlap between chunks: 100 unless set    |
+| `RAG_CHUNK_MAX_TOKENS`           | Chunk size in tokens: 700, at most 1500   |
+| `RAG_CHUNK_OVERLAP_TOKENS`       | Overlap in a topic: 100 unless set        |
 | `RAG_QUERY_TOP_K`                | Chunks a query returns: 10, at most 20    |
 | `RAG_UNRAR_TOOL`                 | Optional unrar to read `.rar` with        |
 

@@ -5,18 +5,31 @@
 * Up to PLAIN_TEXT_MAX_TOKENS - plain text. The document is small enough
   to give a model whole, so `savePlainText` saves its text and link on the
   rag's record.
-* Above that, however large - simple rag. `chunkDocument` cuts each file's
-  text with LangChain's recursive splitter: at paragraphs, then lines, then
-  words. Markdown is cut before its headings first, so a heading starts the
-  chunk holding its section. Tokens are counted as `documentAnalyzer`
-  counts them.
+* Above that, however large - simple rag. `chunkDocument` takes the files
+  one at a time. A file of more than SOFT_MAX_FILE_WORDS words is logged
+  as one the rag may answer from less well, and chunked all the same.
+  `topicDetector` has a chat model read the whole file and split its lines
+  into topic sections, told what the files before it covered: the topics
+  and summaries the model gave for them. Each section is cut on its own with
+  LangChain's recursive splitter: at paragraphs, then lines, then the
+  ends of sentences, and only then words, so a sentence is cut only when
+  it alone is too long. Markdown is cut before its headings first, so a
+  heading starts the chunk holding its section. A list the model marked
+  is never cut: it goes whole into one chunk, alone and logged if it is
+  longer than a chunk. Tokens are counted as `documentAnalyzer` counts
+  them.
 
-A chunk holds up to `RAG_CHUNK_MAX_TOKENS` tokens (500 when not set, at
+A chunk holds up to `RAG_CHUNK_MAX_TOKENS` tokens (700 when not set, at
 most CHUNK_MAX_TOKENS_LIMIT), and starts with up to
-`RAG_CHUNK_OVERLAP_TOKENS` of the chunk before it (100 when not set). The
-overlap is made of whole pieces - paragraphs, lines or words, whichever the
-text was cut into there - so a piece longer than the overlap is not
-repeated.
+`RAG_CHUNK_OVERLAP_TOKENS` of the chunk before it in its section (100 when
+not set). The overlap is made of whole pieces - paragraphs, lines,
+sentences or words, whichever the text was cut into there - so a piece
+longer than the overlap is not repeated. A section's first chunk starts
+instead with the section before's last BOUNDARY_OVERLAP_LINES lines, as
+many of them as fit in BOUNDARY_OVERLAP_TOKENS: topic bounds are rough.
+
+Each chunk keeps its file's name, its section's topic and summary, and the
+lines of its file's text it spans - the text as `textOf` reads it.
 
 `saveChunks` then writes a rag's chunks to Pinecone, in the rag's own
 namespace, each under the id `{ragId}#{chunkIndex}`; the index embeds
@@ -31,7 +44,9 @@ Neither strategy marks the rag ready: the job does, as it ends.
 """
 
 import asyncio
+import itertools
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -49,8 +64,14 @@ from DbAdapters.pineconeDb.pineconeDb import RECORDS_PER_ADD
 from documentProcessing import utilities
 from documentProcessing.documentAnalyzer import (
     DocumentAnalysis,
+    FileAnalysis,
     countTokens,
     textOf,
+)
+from documentProcessing.topicDetector import (
+    CoveredTopics,
+    TopicSection,
+    detectTopics,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -60,10 +81,27 @@ STRATEGY_SIMPLE_RAG = "simpleRag"
 
 PLAIN_TEXT_MAX_TOKENS = 10_000
 # Used when RAG_CHUNK_MAX_TOKENS and RAG_CHUNK_OVERLAP_TOKENS are not set.
-DEFAULT_CHUNK_MAX_TOKENS = 500
+DEFAULT_CHUNK_MAX_TOKENS = 700
 DEFAULT_CHUNK_OVERLAP_TOKENS = 100
 # The largest RAG_CHUNK_MAX_TOKENS taken.
 CHUNK_MAX_TOKENS_LIMIT = 1_500
+
+# Words in a file past which the rag may answer from it less well. Not a
+# limit: a longer file is chunked all the same, with a warning.
+SOFT_MAX_FILE_WORDS = 10_000
+# What of the section before a topic section's first chunk starts with:
+# its last lines, as many of these as fit in the tokens.
+BOUNDARY_OVERLAP_LINES = 5
+BOUNDARY_OVERLAP_TOKENS = 200
+# Where text is cut, as regexes tried in turn: paragraphs, lines, the
+# ends of sentences, words, then characters. Each cut is kept at the
+# start of the piece after it, so the pieces join back into the text.
+SENTENCE_END = r"(?<=[.!?])\s+"
+PLAIN_SEPARATORS = ["\n\n", "\n", SENTENCE_END, " ", ""]
+# While a section is cut, each of its lists stands as one character, from
+# here on: the supplementary private use area, which text does not use.
+# No separator cuts a single character, so no list is broken.
+LIST_MARK_START = 0xF0000
 
 RAG_STATUS_READY = "ready"
 RAG_STATUS_FAILED = "failed"
@@ -86,6 +124,12 @@ class Chunk:
     fileName: str
     text: str
     tokenCount: int
+    # The topic section it was cut from; empty when none was found.
+    topicName: str
+    topicContext: str
+    # The lines of its file's text it spans, from 1, both included.
+    startLine: int
+    endLine: int
 
 
 def selectStrategy(tokenCount: int) -> str:
@@ -137,51 +181,244 @@ async def savePlainText(
     )
 
 
-def splitterFor(fileFormat: str) -> RecursiveCharacterTextSplitter:
-    """The splitter for a file's format, sized as configured.
+def separatorsFor(fileFormat: str) -> list[str]:
+    """Where a file's text is cut, as regexes tried in turn: a markdown
+    file's before its headings, code blocks and rules first, then any
+    file's at PLAIN_SEPARATORS."""
+    if fileFormat != ".md":
+        return PLAIN_SEPARATORS
+    markdown = RecursiveCharacterTextSplitter.get_separators_for_language(
+        Language.MARKDOWN
+    )
+    return [*markdown[: markdown.index("\n\n")], *PLAIN_SEPARATORS]
+
+
+def chunkMaxTokens() -> int:
+    """The most tokens a chunk holds, as configured.
+
+    Raises:
+        ConfigurationError: If the setting is not a usable number.
+    """
+    return requireCount(
+        getServerConfig().chunkMaxTokens,
+        CHUNK_MAX_TOKENS_ENV_VAR,
+        DEFAULT_CHUNK_MAX_TOKENS,
+        minimum=1,
+        maximum=CHUNK_MAX_TOKENS_LIMIT,
+    )
+
+
+def splitterFor(
+    fileFormat: str, measure: Callable[[str], int] = countTokens
+) -> RecursiveCharacterTextSplitter:
+    """The splitter for a file's format, sized as configured, in tokens
+    as `measure` counts them.
 
     Raises:
         ConfigurationError: If a chunk setting is not a usable number.
         ValueError: If the overlap is larger than the chunk size.
     """
-    serverConfig = getServerConfig()
     settings = {
-        "chunk_size": requireCount(
-            serverConfig.chunkMaxTokens,
-            CHUNK_MAX_TOKENS_ENV_VAR,
-            DEFAULT_CHUNK_MAX_TOKENS,
-            minimum=1,
-            maximum=CHUNK_MAX_TOKENS_LIMIT,
-        ),
+        "chunk_size": chunkMaxTokens(),
         "chunk_overlap": requireCount(
-            serverConfig.chunkOverlapTokens,
+            getServerConfig().chunkOverlapTokens,
             CHUNK_OVERLAP_TOKENS_ENV_VAR,
             DEFAULT_CHUNK_OVERLAP_TOKENS,
             minimum=0,
         ),
-        "length_function": countTokens,
+        "length_function": measure,
     }
-    if fileFormat == ".md":
-        return RecursiveCharacterTextSplitter.from_language(
-            Language.MARKDOWN, **settings
+    return RecursiveCharacterTextSplitter(
+        separators=separatorsFor(fileFormat),
+        is_separator_regex=True,
+        **settings,
+    )
+
+
+def overlapStartOf(
+    lines: list[str], previousStartLine: int, startLine: int
+) -> int:
+    """The line a section starting on `startLine` is chunked from.
+
+    It goes back up to BOUNDARY_OVERLAP_LINES lines into the section
+    before, which starts on `previousStartLine`, but no further than fits
+    in BOUNDARY_OVERLAP_TOKENS. Blocking: counts tokens.
+    """
+    firstLine = max(previousStartLine, startLine - BOUNDARY_OVERLAP_LINES)
+    while (
+        firstLine < startLine
+        and countTokens("\n".join(lines[firstLine - 1 : startLine - 1]))
+        > BOUNDARY_OVERLAP_TOKENS
+    ):
+        firstLine += 1
+    return firstLine
+
+
+def piecesOf(
+    fileFormat: str,
+    lines: list[str],
+    section: TopicSection,
+    firstLine: int,
+    fileName: str,
+) -> list[str]:
+    """The pieces a section's lines, from `firstLine`, are cut into, each
+    list in the section whole in one piece.
+
+    Each list stands as one character - a mark - while the text is cut,
+    and the splitter counts a mark as the tokens of the list it stands
+    for, so a list is packed into a chunk with the text around it like
+    any other piece. A list of more tokens than a chunk holds is a piece
+    of its own, as long as it is, and logged. Blocking: counts tokens.
+    """
+    text = "\n".join(lines[firstLine - 1 : section.endLine])
+    maxTokens = chunkMaxTokens()
+    unusedMarks = (
+        chr(code)
+        for code in itertools.count(LIST_MARK_START)
+        if chr(code) not in text
+    )
+    listOfMark: dict[str, str] = {}
+    markedLines: list[str] = []
+    nextLine = firstLine
+    for listFirstLine, listLastLine in section.listLines:
+        listText = "\n".join(lines[listFirstLine - 1 : listLastLine])
+        listTokens = countTokens(listText)
+        if listTokens > maxTokens:
+            LOGGER.warning(
+                "%s: the list on lines %s-%s holds %s tokens, more than "
+                "the %s of a chunk. Keeping it whole in one chunk.",
+                fileName,
+                listFirstLine,
+                listLastLine,
+                listTokens,
+                maxTokens,
+            )
+        mark = next(unusedMarks)
+        listOfMark[mark] = listText
+        markedLines.extend(lines[nextLine - 1 : listFirstLine - 1])
+        markedLines.append(mark)
+        nextLine = listLastLine + 1
+    markedLines.extend(lines[nextLine - 1 : section.endLine])
+
+    def unmarked(piece: str) -> str:
+        for mark, listText in listOfMark.items():
+            piece = piece.replace(mark, listText)
+        return piece
+
+    splitter = splitterFor(
+        fileFormat, lambda piece: countTokens(unmarked(piece))
+    )
+    pieces = splitter.split_text("\n".join(markedLines))
+    return [unmarked(piece) for piece in pieces]
+
+
+def chunkSection(
+    fileFormat: str,
+    lines: list[str],
+    section: TopicSection,
+    firstLine: int,
+    fileName: str,
+    firstIndex: int,
+) -> list[Chunk]:
+    """Chunk one topic section from `firstLine`, numbered from `firstIndex`.
+
+    The lines from `firstLine` up to the section's start are the end of
+    the section before; a chunk holding nothing else is dropped. Each list
+    in the section is whole in one chunk, as `piecesOf` cuts it. Blocking:
+    counts tokens.
+    """
+    overlapLength = len("\n".join(lines[firstLine - 1 : section.startLine - 1]))
+    text = "\n".join(lines[firstLine - 1 : section.endLine])
+    chunks: list[Chunk] = []
+    searchFrom = 0
+    for piece in piecesOf(fileFormat, lines, section, firstLine, fileName):
+        # Pieces come in order and each is the text's own, so its place is
+        # the first after the start of the one before.
+        start = text.find(piece, searchFrom)
+        searchFrom = start + 1
+        if start + len(piece) <= overlapLength:
+            continue
+        startLine = firstLine + text.count("\n", 0, start)
+        chunks.append(
+            Chunk(
+                chunkIndex=firstIndex + len(chunks),
+                fileName=fileName,
+                text=piece,
+                tokenCount=countTokens(piece),
+                topicName=section.topicName,
+                topicContext=section.context,
+                startLine=startLine,
+                endLine=startLine + piece.count("\n"),
+            )
         )
-    return RecursiveCharacterTextSplitter(**settings)
+    return chunks
 
 
-def chunkDocument(document: DocumentAnalysis) -> list[Chunk]:
+def chunkFile(
+    analysis: FileAnalysis,
+    text: str,
+    sections: list[TopicSection],
+    firstIndex: int,
+) -> list[Chunk]:
+    """Chunk a file's text, section by section, numbered from `firstIndex`.
+
+    Each section after the first is chunked from `overlapStartOf` it.
+    Blocking: counts tokens.
+    """
+    lines = text.split("\n")
+    chunks: list[Chunk] = []
+    previousStartLine = 1
+    for section in sections:
+        firstLine = overlapStartOf(lines, previousStartLine, section.startLine)
+        chunks.extend(
+            chunkSection(
+                analysis.fileFormat,
+                lines,
+                section,
+                firstLine,
+                analysis.fileName,
+                firstIndex + len(chunks),
+            )
+        )
+        previousStartLine = section.startLine
+    return chunks
+
+
+async def chunkDocument(document: DocumentAnalysis) -> list[Chunk]:
     """Chunk every readable file of the document, numbered file after file.
 
-    Blocking: reads the files and counts tokens.
+    A file of more than SOFT_MAX_FILE_WORDS words is logged, and chunked
+    all the same; one with no text is passed over. Each file's topics are
+    found first, then its sections chunked. What the model found in each
+    file - its topics and their summaries - is kept, and goes to the
+    model with every file after it. Reading and chunking run in a thread,
+    since they block.
     """
     chunks: list[Chunk] = []
+    covered = CoveredTopics()
     for analysis in document.files:
         if not analysis.readable:
             continue
-        splitter = splitterFor(analysis.fileFormat)
-        for text in splitter.split_text(textOf(analysis)):
-            chunks.append(
-                Chunk(len(chunks), analysis.fileName, text, countTokens(text))
+        if (analysis.wordCount or 0) > SOFT_MAX_FILE_WORDS:
+            LOGGER.warning(
+                "%s holds %s words, more than %s: the rag may answer from "
+                "it less well. Chunking it all the same.",
+                analysis.fileName,
+                analysis.wordCount,
+                SOFT_MAX_FILE_WORDS,
             )
+        text = await asyncio.to_thread(textOf, analysis)
+        if not text.strip():
+            continue
+        sections = await detectTopics(
+            text, analysis.fileName, covered.text()
+        )
+        covered.add(analysis.fileName, sections)
+        chunks.extend(
+            await asyncio.to_thread(
+                chunkFile, analysis, text, sections, len(chunks)
+            )
+        )
     return chunks
 
 
@@ -233,6 +470,10 @@ async def saveChunks(ragId: str, projectId: str, chunks: list[Chunk]) -> int:
             "project_id": projectId,
             "file_name": chunk.fileName,
             "chunk": chunk.chunkIndex,
+            "topic_name": chunk.topicName,
+            "topic_context": chunk.topicContext,
+            "start_line": chunk.startLine,
+            "end_line": chunk.endLine,
         }
         for chunk in chunks
     ]

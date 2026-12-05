@@ -29,6 +29,40 @@
       ]
     }
   },
+  "topicDetector": {
+    "default": {
+      "default": [
+        "You find where a document changes topic.",
+        "You get two messages: the topics the document's files before",
+        "this one already covered, then this file, each line numbered.",
+        "Split the whole file into sections, in order, one per topic:",
+        "- A section runs from the line it starts on to the line before",
+        "  the next section starts.",
+        "- Bounds may be rough, to within about five lines: the lines",
+        "  around each bound are shared with the section on either side.",
+        "- A topic that ends and comes back later is a new section each",
+        "  time, even under the same name.",
+        "- The first section starts on line 1.",
+        "- Never break a list: a section never starts inside one.",
+        "Mark every list in the file: items one after another, bulleted,",
+        "numbered or one to a line, such as steps, options or features.",
+        "Use the topics already covered to make this file's clear:",
+        "- A section that goes on with a covered topic keeps its name.",
+        "- Any other gets a name that sets it apart from those covered.",
+        "- The covered topics are not sections of this file: split only",
+        "  the numbered lines.",
+        "For each section give:",
+        "- topicName: a short name for its topic.",
+        "- lineOfSeparation: the number of the line it starts on.",
+        "- context: a summary of the section in at most three short",
+        "  lines, one per line: what it holds, with its key names and",
+        "  facts, so that it reads on its own.",
+        "For each list give:",
+        "- firstLine: the number of the line its first item is on.",
+        "- lastLine: the number of the last line of its last item."
+      ]
+    }
+  },
   "summarizer": {
     "default": {
       "default": [

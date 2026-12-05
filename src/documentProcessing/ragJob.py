@@ -114,9 +114,10 @@ class RagJob:
     async def start(self) -> None:
         """Do the job: download, analyze, take the strategy, then end it.
 
-        Parsing and chunking run in a thread, since they block. Any error,
-        recording `done` included, ends the job failed instead; nothing is
-        raised.
+        Parsing runs in a thread, since it blocks, as does the blocking
+        part of chunking; between them a chat model finds each file's
+        topics. Any error, recording `done` included, ends the job failed
+        instead; nothing is raised.
         """
         try:
             await self.updateRagJobStatus(JOB_STATUS_RUNNING)
@@ -148,9 +149,7 @@ class RagJob:
                     self.ragId, self.documentLink, self.analysis
                 )
             else:
-                self.chunks = await asyncio.to_thread(
-                    ragStrategy.chunkDocument, self.analysis
-                )
+                self.chunks = await ragStrategy.chunkDocument(self.analysis)
                 saved = await ragStrategy.saveChunks(
                     self.ragId, self.projectId, self.chunks
                 )

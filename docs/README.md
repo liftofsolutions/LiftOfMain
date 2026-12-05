@@ -29,8 +29,8 @@ Three things exist so far:
    swapped without touching the caller; and **`DbAdapters/pineconeDb`**, the
    one shared Pinecone queue and adapter for the whole server.
 3. **`LLM`** - one chat model per role (reviewer, chunker, summarizer,
-   ragResponseEvaluator, chatAgent), with its provider, model, settings and
-   system prompt.
+   ragResponseEvaluator, chatAgent, topicDetector), with its provider,
+   model, settings and system prompt.
 
 The retrieval-augmented-generation logic the project is named for is not written
 yet. What is here is the groundwork: the storage layer it will read and write
