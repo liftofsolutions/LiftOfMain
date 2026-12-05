@@ -129,9 +129,9 @@ only the project it belongs to.
 | `POST` | `/agents/{accountUuid}/{projectId}`                 | Make an agent, running a template |
 | `POST` | `/agents/{accountUuid}/{projectId}/{agentId}/rag`   | Give the agent's template a rag  |
 | `POST` | `/agents/{projectId}/{agentId}/query`               | The agent's answer to a message  |
-| `POST` | `/agents/{agentId}/warmup`                          | Have the agent ready: `available` if kept, `creating` if being built |
 | `POST` | `/agents/{projectId}/{agentId}/query?channel=whatsapp` | A WhatsApp event: taken at once, answered on WhatsApp |
 | `POST` | `/agents/{projectId}/{agentId}/query?channel=line` | A LINE event: taken at once, answered on LINE |
+| `POST` | `/agents/{agentId}/warmup`                          | Have the agent ready: `available` if kept, `creating` if being built |
 
 An agent's query URL is its webhook too: with `channel`, the agent's io
 node of that provider - the node an enabled trigger points to - handles
@@ -259,7 +259,9 @@ A chat model with `calculator: true` calls a `calculate` tool for every
 sum - totals, discounts, prices per person - as many times as a
 calculation takes. It is worked out on this server, exactly, in
 decimals; only arithmetic is read - numbers, operators, brackets,
-`round`, `abs`, `min` and `max` - never run as code.
+`round`, `abs`, `min` and `max` - never run as code. The model is told
+to calculate only with figures the customer gave or a search found, and
+to say it does not know a missing figure rather than make one up.
 
 A typical customer agent runs `input -> guard -> support -> gaps ->
 history -> output`, the guard sending what it turns away straight to
@@ -283,9 +285,20 @@ the customer is told how that channel shows it:
 | --- | --- | --- |
 | web | Markdown | none |
 | WhatsApp | WhatsApp's own `*bold*` and `_italic_`, no Markdown | up to 3 reply buttons |
-| LINE | plain text | up to 4 quick replies |
+| LINE | plain text, and up to 10 images as a carousel | up to 4 quick replies |
 
 A tapped option comes back as the customer's next message.
+
+On every channel the node is also told two things
+(`src/agents/nodes/channelFormat.py`):
+
+- **Length.** A reply runs as long as the question needs, up to about
+  300 tokens (some 225 words); a simple question still gets a short one.
+  This is a guide in the prompt, not a cap: no reply is cut off.
+- **Plain words.** Never a technical term about the agent or how the
+  chat works - agent, node, tool, search, prompt, knowledge base,
+  document, chunk, API - and never an internal id. A product's own terms
+  are fine, and so is saying it is an AI assistant when sincerely asked.
 
 #### Knowledge gaps
 

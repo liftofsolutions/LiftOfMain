@@ -9,6 +9,7 @@ not a route component, so it has no `routes.py` or `model.py`.
 | `configLLM.json` | provider -> model -> settings, nothing else |
 | `systemPrompt.json` | role -> provider -> model -> prompt lines |
 | `agentChatModel.py` | `ChatModel` and `buildChatModel` |
+| `usageLog.py` | `USAGE_LOG`, a callback logging each call's tokens |
 
 ## Usage
 
@@ -76,6 +77,30 @@ after the topics and summaries it gave for the document's earlier files,
 and takes back its topic sections, each with a summary of at most three
 lines, and the lines of each list in it, as structured output. No
 section starts inside a list, and each list is kept whole in one chunk.
+
+## Usage log
+
+`USAGE_LOG` is a LangChain callback. Handed to a run, it hears every chat
+model call made inside it, however deep, and logs one line for each as
+it ends; nothing sent or answered is logged:
+
+```python
+from LLM import USAGE_LOG
+
+await graph.ainvoke(state, config={"callbacks": [USAGE_LOG]})
+```
+
+```
+Model usage: {"provider": "openai", "model": "gpt-6-luna",
+              "input": 1200, "cachedInput": 1024, "output": 180,
+              "reasoning": 64, "seconds": 1.32}
+```
+
+`input` counts every token sent and `cachedInput` the part served from
+the provider's cache; `output` every token made and `reasoning` the part
+spent reasoning. Each line starts with `USAGE_PREFIX`, so the tokens - and
+so the cost - of a run or a test can be summed from the server log. A
+call whose provider reports no usage logs nothing.
 
 ## API keys
 

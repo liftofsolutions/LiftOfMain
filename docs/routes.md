@@ -30,6 +30,7 @@ Interactive docs: run `uv run fastapi dev src/main.py` and open `/docs`.
 | POST | `/agents/{accountUuid}/{projectId}/{agentId}/rag` | Give it a rag |
 | POST | `/agents/{projectId}/{agentId}/query` | Query an agent |
 | POST | `/agents/{projectId}/{agentId}/query?channel=…` | Provider webhook |
+| POST | `/agents/{agentId}/warmup` | Build an agent before its first message |
 
 ## Conventions shared by every route
 
@@ -195,9 +196,12 @@ messaging provider's webhook.
 - **Configuration** - done by a project member, scoped to
   `accountUuid/projectId`.
 - **Query** - public, scoped only to `projectId/agentId`.
+- **Warm-up** - public, scoped only to `agentId`.
 
 There is **no start and no stop**: a query builds the agent if it is not
-already kept in memory.
+already kept in memory, and a warm-up builds it ahead of that query.
+`warmup` is declared before `/{accountUuid}/{projectId}`, which would
+otherwise take its path.
 
 ### `POST /agents/{accountUuid}/{projectId}` → `ConfigureAgentResponse`
 
@@ -290,13 +294,45 @@ POST /agents/{projectId}/{agentId}/query?channel=line
   this one is a signed event with no events, taken like any other
   (`messages: 0`).
 
+### `POST /agents/{agentId}/warmup` → `WarmUpAgentResponse`
+
+Builds the agent in this process before anyone is waiting on it, so its
+first message is answered as fast as the rest. No body; the project is
+read from the agent's record.
+
+```json
+{ "agentId": "...", "status": "creating" }
+```
+
+- `available`: this process keeps the agent; it answers at once. A busy
+  agent is `available` too - one kept agent serves any number of runs at
+  once, each with its own message, history and reply.
+- `creating`: it is being built in the background; call again until
+  `available`.
+
+The call never waits for the build. A message sent while the agent is
+`creating`, or a second warm-up, waits for that same build rather than
+starting another. A build that fails is logged, and the next warm-up or
+message tries again.
+
+| Status | When |
+| --- | --- |
+| 404 | No such agent, or it was deleted |
+| 409 | The agent is not active (paused, say); nothing is built |
+| 500 | Anything else; the details go to the log |
+
+It readies only the process it reaches: behind several workers or
+instances, warm each one or route an agent's traffic to the same one.
+
 ### Typical agent setup
 
 1. `POST /rag/.../jobs`, then `.../submit`, poll `.../status` until ready.
 2. `POST /agents/{accountUuid}/{projectId}` with the template and any
    channel credentials.
 3. `POST /agents/{accountUuid}/{projectId}/{agentId}/rag` with the ragId.
-4. Either call `POST /agents/{projectId}/{agentId}/query` directly, or
+4. Optionally `POST /agents/{agentId}/warmup`, so the first customer does
+   not wait for the build.
+5. Either call `POST /agents/{projectId}/{agentId}/query` directly, or
    paste that URL with `?channel=whatsapp` / `?channel=line` into the
    provider's console as the webhook.
 

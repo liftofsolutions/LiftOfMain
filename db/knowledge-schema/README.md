@@ -40,8 +40,10 @@ rag_documents     1 ── 0..N  rag_jobs      (index, then later reindex or del
 
 - Many rags share one index; each rag is its own namespace (`namespace = rag._id`). Deleting a rag deletes its namespace.
 - An index's `dimension` must match its `embedding_model`.
-- Vector id: `{document_id}#{chunk_index}`, with `document_id` and `rag_id` in the vector metadata,
-  so one document can be re-indexed or deleted without touching the rest.
+- Record id: `{rag_id}#{chunk_index}`, so a rerun of a job overwrites its own chunks. The index embeds the
+  chunk's text (integrated embedding); the rest is metadata: `rag_id`, `project_id`, `file_name`, `chunk`,
+  `topic_name`, `topic_context` (the topic's summary) and `start_line`/`end_line` in its file. The topic is
+  metadata only - it is not embedded with the text.
 - `cloud` and `region` allow a country's data to stay in a matching region later.
 
 ## Processing a document

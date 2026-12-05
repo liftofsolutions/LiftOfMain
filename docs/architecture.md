@@ -6,12 +6,39 @@
 Rag/
   src/                         # the import root
     main.py                    # FastAPI() + include_router() only
-    serverDetails/             # a component
+    serverDetails/             # a component: /health, /status
       __init__.py
       routes.py                # APIRouter, thin handlers
       service.py               # the logic, no FastAPI imports
       model.py                 # pydantic response models
-    DbAdapters/                # a component (library shaped)
+    documentProcessing/        # a component: /rag - jobs and rags
+      routes.py, service.py, model.py
+      jobManager.py            # runs at most 5 jobs at once
+      ragJob.py                # one job: download, read, chunk, save
+      downloader.py            # fetches a document link
+      documentAnalyzer.py      # reads .pdf/.docx/.txt/.md and archives
+      topicDetector.py         # a chat model splits a file into topics
+      ragStrategy.py           # plain text or chunks in Pinecone
+      utilities.py             # checks account, project and rag ids
+    agents/                    # a component: /agents
+      routes.py, service.py, model.py
+      agentStore.py            # agent, template and node records
+      agentManager.py          # keeps built agents; builds, warms up
+      agent.py                 # one agent's LangGraph graph and run
+      nodeManager.py           # node handler -> node class
+      providerEvents.py        # WhatsApp / LINE webhook events
+      nodes/                   # the node classes
+        chatModelNode.py       # a chat model; picks the next node
+        guardNode.py           # the guard, searching as it picks
+        fastSupportNode.py     # experiment: guard and support in one
+        chatHistoryNode.py     # turns, summarised when long
+        knowledgeGapNode.py    # what the information lacked
+        calculator.py          # the exact `calculate` tool
+        channelFormat.py       # how each channel shows a reply
+        input/, output/        # WhatsApp and LINE io nodes
+    config/                    # server settings (no routes)
+      serverConfig.py          # server.env / test.env, per RAG_ENV
+    DbAdapters/                # every database (library shaped)
       __init__.py              # the package's public surface
       base.py                  # what every adapter shares
       documentBase.py          # contract for keyed-document stores
@@ -23,14 +50,18 @@ Rag/
         __init__.py
         pineconeAdapter.py     # speaks to the index
         pineconeDb.py          # shared queue: add/fetch/update/delete
+      memoryDb/                # per-process cache, see memoryDb.md
     LLM/                       # chat model per role (no routes)
       __init__.py
       agentChatModel.py        # ChatModel + buildChatModel
+      usageLog.py              # logs each call's tokens
       configLLM.json           # provider -> model -> settings
       systemPrompt.json        # role -> provider -> model -> prompt
-  Btest/                       # component / logic tests
-    serverDetails/ServerDetailsTest.py
-  Ptest/                       # product tests (routes end to end) - not written yet
+  Btest/                       # logic tests, one folder per component
+  Ptest/                       # product tests, through the routes
+    docs/                      # documents and questions they use
+    results/                   # their reports and server logs (ignored)
+  db/                          # record schemas: agents, rags, ...
   docs/
   CLAUDE.md                    # the rules, in short form
   pyproject.toml
@@ -71,11 +102,15 @@ routers in; it holds no logic of its own.
 
 ```python
 # src/main.py
-from serverDetails.routes import router as serverDetailsRouter
+app = FastAPI(title="rag", version="0.1.0", lifespan=lifespan)
 
-app = FastAPI(title="rag", version="0.1.0")
 app.include_router(serverDetailsRouter)
+app.include_router(documentProcessingRouter)
+app.include_router(agentsRouter)
 ```
+
+The `lifespan` builds the shared in-memory store as the app starts and
+closes the shared Pinecone queue as it stops; it holds no other logic.
 
 Inside a component:
 

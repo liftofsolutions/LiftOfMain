@@ -107,6 +107,38 @@ approximate range.
 **No `TestClient`, `httpx`, `requests` or `app` import belongs in a Btest.** If a
 test needs the HTTP layer, it is a Ptest.
 
+One Btest calls the outside world on purpose: `Btest/LLM/LLMTest.py` asks
+OpenAI, DeepSeek and Gemini for a real answer for every role, so it needs
+their keys in `test.env`, costs a little, and can fail when a provider is
+down or slow. A failure there alone is a provider's, not the logic's,
+until it repeats.
+
+## Writing a Ptest
+
+A Ptest drives the product as a caller would. It starts the server itself
+with `uvicorn` in a subprocess, on `test.env` (`RAG_ENV=test`), and talks
+to it over HTTP only - never importing a service to call. It uses the real
+Firestore, Pinecone and model providers, so it costs money and makes its
+own dummy account, project and records, removing them when done
+(`Ptest/documentProcessing/dummyData.py`).
+
+| Ptest | Drives |
+| --- | --- |
+| `documentProcessing/RagQualityTest.py` | Indexes `Ptest/docs/docs.rar`, asks every question in `question.json`; a model scores each answer's chunks 0-10 |
+| `agents/AgentConversationTest.py` | A ten-question conversation with an agent on a rag |
+| `agents/AgentQualityTest.py` | A guarded agent's answers and declines, judged by a model |
+| `agents/AgentSingleQueryTimingTest.py` | One query, end to end, timed |
+| `agents/AgentStressTest.py` | 1,000 queries at once to one agent (`AGENT_STRESS_QUERIES`, `AGENT_STRESS_AT_ONCE`) |
+
+Each writes its report and the server's whole log to `Ptest/results/`,
+which git ignores. Because the answers come from real models, a Ptest
+asserts on what must hold - an answer came back, a score passed a bar -
+not on exact wording, and a model's judgment can make one flaky.
+
+The stress test sends its queries all at once, so at its full size it
+can hit the model provider's tokens-per-minute limit (HTTP 429) - that is
+the provider's limit, not a fault in the server.
+
 ## What gets a test
 
 Anything with a decision in it. For `serverDetails` that meant:

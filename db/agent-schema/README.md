@@ -137,6 +137,10 @@ offers its model only the nodes it may still pick, and with one left, sends the 
 
 A run of more than 25 steps, a node run each, is refused: the bound on a loop whose node never picks the way out.
 
+OpenAI at times hands a pick back as a refusal, not as structured output. Then the pick is read from the
+refusal's text, and the run goes on with it; a refusal holding no pick sends the run to the first node offered
+that is not `output`, with no answer added, and is logged. Either way the run is not failed for it.
+
 A customer support agent, its message from a web page coming in as it is:
 
 ```json
