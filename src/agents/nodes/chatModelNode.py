@@ -72,8 +72,10 @@ after MAX_TOOL_ROUNDS rounds is asked to answer with what it has.
 `choose` sends the same, for a node with several edges out, and has the
 model answer as structured output, in the shape `nextStepOf` gives: its
 answer, and the id of the node the conversation goes on to, out of the
-choices it is given - so it can pick none but those. It hands back the
-messages the node adds - the answer; a guard's search too, see
+choices it is given - so it can pick none but those, through
+`pickNextStep`, which takes an answer OpenAI hands back as a refusal,
+and goes on past a true refusal, so neither fails the run. It hands back
+the messages the node adds - the answer; a guard's search too, see
 `agents.nodes.guardNode`, whose class `searchesWhilePicking` - and the
 pick. A graph runs such a node as a `ChoosingNode`, which adds them to
 `messages` - not as the run's answer: a picking node steers the run, as
@@ -96,8 +98,9 @@ from langchain_core.messages import (
     SystemMessage,
     ToolMessage,
 )
+from langchain_openai.chat_models.base import OpenAIRefusalError
 from langgraph.types import Command
-from pydantic import BaseModel, Field, create_model
+from pydantic import BaseModel, Field, ValidationError, create_model
 
 from agents.nodes.calculator import (
     CALCULATOR_ABOUT,
@@ -182,6 +185,52 @@ def nextStepOf(choices: dict[str, str]) -> type[BaseModel]:
             Field(description="\n".join([NEXT_ABOUT, *choicesAbout])),
         ),
     )
+
+
+async def pickNextStep(
+    llm, choices: dict[str, str], messages: list[BaseMessage], name: str
+) -> tuple[str | None, str]:
+    """The answer the model `llm` gives `messages`, and its pick of
+    `choices`, asked in the shape `nextStepOf` gives - for the node
+    `name`, as the log names it.
+
+    OpenAI's structured outputs at times hand back a valid answer in the
+    response's refusal, which LangChain raises as OpenAIRefusalError. A
+    refusal that is an answer in the shape is taken as the answer. One
+    that is not goes on to the first choice that is not the output node -
+    a guard is told to pass a message on when unsure - with no answer,
+    None. Both are logged.
+
+    Raises:
+        OpenAIRefusalError: If a refusal is no answer, and every choice is
+            the output node.
+    """
+    shape = nextStepOf(choices)
+    try:
+        nextStep = await llm.with_structured_output(shape).ainvoke(messages)
+    except OpenAIRefusalError as refusal:
+        try:
+            nextStep = shape.model_validate_json(str(refusal))
+        except ValidationError:
+            goOn = next(
+                (choice for choice in choices if choice != OUTPUT_NODE_ID),
+                None,
+            )
+            if goOn is None:
+                raise refusal
+            LOGGER.warning(
+                "Node %r was refused an answer: %s. Going on to %r.",
+                name,
+                refusal,
+                goOn,
+            )
+            return None, goOn
+        LOGGER.warning(
+            "Node %r gave its answer as a refusal; taking its pick %r.",
+            name,
+            nextStep.next,
+        )
+    return nextStep.message, nextStep.next
 
 
 class ChatModelNode(NodeBase):
@@ -351,10 +400,14 @@ class ChatModelNode(NodeBase):
         # Its answer reaches the customer only if it may pick the output
         # node - a guard turning a message away - not a reviewer's note.
         toCustomer = OUTPUT_NODE_ID in choices
-        nextStep = await self.chatModel.llm.with_structured_output(
-            nextStepOf(choices)
-        ).ainvoke(await self._messagesFor(state, toCustomer))
-        return [AIMessage(nextStep.message)], nextStep.next
+        message, nextNodeId = await pickNextStep(
+            self.chatModel.llm,
+            choices,
+            await self._messagesFor(state, toCustomer),
+            self.name,
+        )
+        added = [] if message is None else [AIMessage(message)]
+        return added, nextNodeId
 
     async def _messagesFor(
         self, state: dict, toCustomer: bool = True
