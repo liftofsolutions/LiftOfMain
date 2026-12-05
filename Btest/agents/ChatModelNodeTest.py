@@ -21,7 +21,9 @@ Every node is reserved as the example template's reply node.
    empty, and logged.
 4. Choosing sends the same, and has the model answer in a shape: its
    answer, and the id of one of the choices - each read with what it is
-   - and no other.
+   - and no other. An answer OpenAI hands back as a refusal is taken; a
+   true refusal goes on to the first choice that is not the output node,
+   with no answer; with only the output node to pick, it is raised.
 5. The node runs as the node of a LangGraph graph, under its name, and
    releasing it deletes its model, credential and config, and keeps its
    id and name.
@@ -30,10 +32,12 @@ Every node is reserved as the example template's reply node.
 """
 
 import asyncio
+import json
 import logging
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_openai.chat_models.base import OpenAIRefusalError
 from langgraph.graph import END, START, MessagesState, StateGraph
 from pydantic import ValidationError
 
@@ -79,8 +83,9 @@ HANDLER_CASES = [
 
 # Where a node may send the conversation next: each id, with what the
 # model reads of it.
+HANDOFF_ID = "e3877987-c576-4a8e-8763-a8a498d2f775"
 CHOICES = {
-    "e3877987-c576-4a8e-8763-a8a498d2f775": "handoff - Hands it to a person.",
+    HANDOFF_ID: "handoff - Hands it to a person.",
     "output": "the end of the run.",
 }
 
@@ -100,8 +105,9 @@ class RecordingModel:
 
     Answers every call with ANSWER, and keeps the model and settings it
     was built with, and every list of messages it was sent. Asked to
-    answer in a shape, it keeps the shape, and picks `pick` - a test sets
-    it.
+    answer in a shape, it keeps the shape, and picks `pick` - or, given a
+    `refusal`, raises it as OpenAI's structured outputs can: a test sets
+    them.
     """
 
     def __init__(self, model: str, settings: dict) -> None:
@@ -111,6 +117,7 @@ class RecordingModel:
         self.received: list[list] = []
         self.shapes: list[type] = []
         self.pick: str | None = None
+        self.refusal: str | None = None
 
     async def ainvoke(self, messages: list) -> AIMessage:
         """Keep `messages`, and answer with ANSWER."""
@@ -132,8 +139,11 @@ class ShapedModel:
         self.shape = shape
 
     async def ainvoke(self, messages: list) -> object:
-        """Keep `messages`, and answer in the shape, with the pick."""
+        """Keep `messages`, and answer in the shape, with the pick - or
+        raise the refusal, if there is one."""
         self.model.received.append(list(messages))
+        if self.model.refusal is not None:
+            raise OpenAIRefusalError(self.model.refusal)
         return self.shape(message=ANSWER, next=self.model.pick)
 
 
@@ -471,6 +481,57 @@ class TestChoice:
 
         with pytest.raises(ValidationError):
             nextStep(message=ANSWER, next="elsewhere")
+
+
+class TestRefusal:
+    """A pick OpenAI hands back as a refusal: taken if it is an answer,
+    gone past if it is not - never a failed run."""
+
+    def testAnAnswerGivenAsARefusalIsTaken(self, builtModels, caplog):
+        node = reserveReply(NodeManager())
+        [model] = builtModels
+        model.refusal = json.dumps(
+            {"message": "A handoff, please.", "next": HANDOFF_ID}
+        )
+
+        with caplog.at_level(logging.WARNING):
+            added, picked = asyncio.run(node.choose(buildState(), CHOICES))
+
+        assert added == [AIMessage("A handoff, please.")]
+        assert picked == HANDOFF_ID
+        assert "gave its answer as a refusal" in caplog.text
+
+    def testATrueRefusalGoesOnToTheFirstChoiceNotTheOutput(
+        self, builtModels, caplog
+    ):
+        node = reserveReply(NodeManager())
+        [model] = builtModels
+        model.refusal = "I'm sorry, I can't help with that."
+
+        with caplog.at_level(logging.WARNING):
+            added, picked = asyncio.run(node.choose(buildState(), CHOICES))
+
+        assert (added, picked) == ([], HANDOFF_ID)
+        assert "was refused an answer" in caplog.text
+
+    def testARefusedPickOutsideTheChoicesGoesOnToo(self, builtModels):
+        node = reserveReply(NodeManager())
+        [model] = builtModels
+        model.refusal = json.dumps({"message": "Out.", "next": "elsewhere"})
+
+        added, picked = asyncio.run(node.choose(buildState(), CHOICES))
+
+        assert (added, picked) == ([], HANDOFF_ID)
+
+    def testARefusalWithOnlyTheOutputToPickIsRaised(self, builtModels):
+        node = reserveReply(NodeManager())
+        [model] = builtModels
+        model.refusal = "I'm sorry, I can't help with that."
+
+        with pytest.raises(OpenAIRefusalError):
+            asyncio.run(
+                node.choose(buildState(), {"output": "the end of the run."})
+            )
 
 
 class TestInLangGraph:

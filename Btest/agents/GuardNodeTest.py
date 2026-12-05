@@ -22,11 +22,16 @@ the support chat node, LangGraph and `searchRag`.
 3. A message turned away goes out with the guard's reply; support is not
    asked, and the search is dropped.
 4. A guard with no rag is refused as it is built.
+5. A guard whose pick OpenAI hands back as a refusal - as its structured
+   outputs at times do - still has the message answered: the pick is
+   taken from the refusal when it holds one, and otherwise the message
+   goes on to support, with no message of the guard's.
 
     uv run pytest Btest/agents -q
 """
 
 import asyncio
+import json
 
 import pytest
 from AgentManagerTest import (  # noqa: F401
@@ -59,6 +64,7 @@ from CustomerSupportAgentTest import (  # noqa: F401
     textsOf,
 )
 from langchain_core.messages import AIMessage, ToolMessage
+from langchain_openai.chat_models.base import OpenAIRefusalError
 
 from agents.agent import AgentNotRunnableError
 from agents.agentManager import AgentManager
@@ -165,11 +171,14 @@ class MeetingShapedModel:
 
     async def ainvoke(self, messages: list) -> object:
         """Keep `messages`, wait at the barrier, and answer in the
-        shape."""
+        shape - or raise the script's error, if it holds one."""
         self.model.received.append(list(messages))
         if self.model.barrier is not None:
             await self.model.barrier.wait()
-        message, nextNodeId = self.model.script.pop(0)
+        answer = self.model.script.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        message, nextNodeId = answer
         return self.shape(message=message, next=nextNodeId)
 
 
@@ -346,6 +355,41 @@ class TestAnswer:
         assert support.received == []
         # Searched as the guard picked, then dropped.
         assert pinecone.searches == [(RAG_ID, QUESTION)]
+
+
+class TestRefusal:
+    """A guard whose pick OpenAI hands back as a refusal: the message is
+    still answered, never failed."""
+
+    def testPickGivenAsARefusalIsPassedOnAndAnswered(
+        self, guardManager, pinecone
+    ):
+        refusal = OpenAIRefusalError(
+            json.dumps({"message": PASSED, "next": "support"})
+        )
+
+        answer, _, support = ask(guardManager, [refusal], [AIMessage(ANSWER)])
+
+        assert answer == ANSWER
+        [supportSent] = support.received
+        assert textsOf(supportSent)[-1] == PASSED
+        assert pinecone.searches == [(RAG_ID, QUESTION)]
+
+    def testTrueRefusalIsPassedOnToSupportWithNoGuardMessage(
+        self, guardManager, pinecone
+    ):
+        refusal = OpenAIRefusalError("I'm sorry, I can't help with that.")
+
+        answer, _, support = ask(guardManager, [refusal], [AIMessage(ANSWER)])
+
+        assert answer == ANSWER
+        [supportSent] = support.received
+        assert textsOf(supportSent) == [
+            onWeb(SUPPORT_PROMPT),
+            QUESTION,
+            "",
+            "\n\n".join(RAG_CHUNKS),
+        ]
 
 
 class TestBuilt:

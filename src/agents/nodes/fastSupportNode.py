@@ -36,7 +36,7 @@ from agents.nodes.chatModelNode import (
     RAG_TOOL_NAME,
     SUMMARY_ABOUT,
     OpenAIChatNode,
-    nextStepOf,
+    pickNextStep,
 )
 from agents.nodes.credential import Credential
 from agents.nodes.specialNodes import (
@@ -129,10 +129,13 @@ class FastSupportNode(OpenAIChatNode):
     async def _guard(self, state: dict) -> tuple[AIMessage, str]:
         """The guard's message, and its pick of GUARD_CHOICES, sent what a
         chat model node is - its own prompt first."""
-        nextStep = await self.guardModel.llm.with_structured_output(
-            nextStepOf(GUARD_CHOICES)
-        ).ainvoke(await self._guardMessagesFor(state))
-        return AIMessage(nextStep.message), nextStep.next
+        message, nextNodeId = await pickNextStep(
+            self.guardModel.llm,
+            GUARD_CHOICES,
+            await self._guardMessagesFor(state),
+            self.name,
+        )
+        return AIMessage(message or ""), nextNodeId
 
     async def _guardMessagesFor(self, state: dict) -> list[BaseMessage]:
         """The guard's prompt, the summary of the chat history, its
