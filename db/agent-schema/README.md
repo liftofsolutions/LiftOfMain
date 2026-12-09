@@ -64,9 +64,11 @@ nodes           1 ── 0..N  triggers
 handler, e.g. "Acme CRM lookup" = `handler: "http_api"` with the URL in its default `config`.
 
 Only the nodes a template's edges name run in the agent's graph, and today those are chat models -
-`openai_chat`, `gemini_chat`, `deepseek_chat` and `xai_chat` have node classes - and `chat_history`, and
+`openai_chat`, `gemini_chat`, `deepseek_chat`, `xai_chat` and `meta_chat` (Meta's Muse, over its OpenAI-compatible
+API) have node classes - and `chat_history`, and
 `openai_guard`: an OpenAI chat node with `rag_search` that picks whether a message goes on to the customer agent
-or is turned away, and searches the rag for it at the same time, the search handed on as the agent's first; and
+or is turned away, and searches the rag for it at the same time, the search handed on as the agent's first - with
+`calculator`, it works out a sum in its own reply as it picks; `meta_guard` is the same guard on Muse; and
 `openai_knowledge_gap`: an OpenAI chat node that, once the turn is answered, reads the last five turns before it, the
 customer's message and the answer - never what the searches found - and finds what the business's information lacked, where the answer had
 no details, stayed vague or answered only part: each a `question` and `what_to_add`, saved under the agent; see

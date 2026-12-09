@@ -1,0 +1,605 @@
+{
+  "archive": "newDoc.rar",
+  "documents": [
+    {
+      "id": "company",
+      "file": "01_Solvane_Company_Profile.md, 02_Solvane_Product_Catalog_and_Comparison.md",
+      "title": "Solvane company profile and product range",
+      "categories": [
+        {
+          "id": "company.1",
+          "name": "Company Facts & History",
+          "questions": [
+            {
+              "id": "company.1.1",
+              "question": "When was Solvane founded, under what original name, and when was it renamed Solvane?"
+            },
+            {
+              "id": "company.1.2",
+              "question": "Who is Solvane's CEO, and who is its CFO?"
+            },
+            {
+              "id": "company.1.3",
+              "question": "What were Solvane's revenue and net income in 2025?"
+            },
+            {
+              "id": "company.1.4",
+              "question": "Which product families does Solvane make?"
+            }
+          ]
+        },
+        {
+          "id": "company.2",
+          "name": "Premise Checks",
+          "questions": [
+            {
+              "id": "company.2.1",
+              "question": "Was Solvane founded in 2015?"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hub",
+      "file": "03_Solvane_Hub_H2_Product_Guide.md",
+      "title": "Solvane Hub H2",
+      "categories": [
+        {
+          "id": "hub.1",
+          "name": "Direct Fact & Spec Retrieval",
+          "questions": [
+            {
+              "id": "hub.1.1",
+              "question": "How many devices and automation rules can the Solvane Hub H2 handle?"
+            },
+            {
+              "id": "hub.1.2",
+              "question": "What happens to Hub H2 automations when the internet goes down?"
+            },
+            {
+              "id": "hub.1.3",
+              "question": "How long does the Hub H2 keep running on its backup battery in a power cut?"
+            },
+            {
+              "id": "hub.1.4",
+              "question": "How much does the Hub H2 cost in Germany?"
+            },
+            {
+              "id": "hub.1.5",
+              "question": "What is the French repairability index of the Hub H2?"
+            }
+          ]
+        },
+        {
+          "id": "hub.2",
+          "name": "Kits & Price Calculations",
+          "questions": [
+            {
+              "id": "hub.2.1",
+              "question": "How much do I save buying the Solvane Starter Kit instead of its parts separately, and which bulbs are in it?"
+            },
+            {
+              "id": "hub.2.2",
+              "question": "What is the total price in euros in Germany of a Hub H2, a Thermis T3 and a Guardian Cam G4?"
+            }
+          ]
+        },
+        {
+          "id": "hub.3",
+          "name": "Troubleshooting & Firmware",
+          "questions": [
+            {
+              "id": "hub.3.1",
+              "question": "My Hub H2 shows error H106. What does it mean and what should I do?"
+            },
+            {
+              "id": "hub.3.2",
+              "question": "What changed in the latest Hub H2 firmware release?"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lumina",
+      "file": "07_Lumina_Smart_Lighting_Product_Guide.md",
+      "title": "Lumina smart lighting",
+      "categories": [
+        {
+          "id": "lumina.1",
+          "name": "Direct Fact Retrieval",
+          "questions": [
+            {
+              "id": "lumina.1.1",
+              "question": "Do Lumina bulbs need the Solvane Hub H2 to work?"
+            },
+            {
+              "id": "lumina.1.2",
+              "question": "Can Lumina bulbs be used with a traditional dimmer switch?"
+            },
+            {
+              "id": "lumina.1.3",
+              "question": "What is the rated life of Lumina bulbs?"
+            },
+            {
+              "id": "lumina.1.4",
+              "question": "How long is the return window for Lumina products?"
+            }
+          ]
+        },
+        {
+          "id": "lumina.2",
+          "name": "Calculations & Troubleshooting",
+          "questions": [
+            {
+              "id": "lumina.2.1",
+              "question": "How much do three Lumina A60 Colour bulbs and a 3 m Lumina Strip cost in US dollars?"
+            },
+            {
+              "id": "lumina.2.2",
+              "question": "My Lumina light strip shows error L408. What does it mean?"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "aerolume",
+      "file": "04_Aerolume_AP-700_Product_Guide.md",
+      "title": "Aerolume AP-700 air purifier",
+      "categories": [
+        {
+          "id": "aerolume.1",
+          "name": "Direct Fact & Spec Retrieval",
+          "questions": [
+            {
+              "id": "aerolume.1.1",
+              "question": "How large a room can the Aerolume AP-700 clean?"
+            },
+            {
+              "id": "aerolume.1.2",
+              "question": "How loud is the Aerolume AP-700 on its lowest setting and on Turbo?"
+            },
+            {
+              "id": "aerolume.1.3",
+              "question": "How often does the AP-700 filter need replacing, and what does the filter set cost?"
+            },
+            {
+              "id": "aerolume.1.4",
+              "question": "Can the Aerolume AP-700's HEPA filter be washed?"
+            },
+            {
+              "id": "aerolume.1.5",
+              "question": "What firmware version is the Aerolume AP-700 on now?"
+            }
+          ]
+        },
+        {
+          "id": "aerolume.2",
+          "name": "Edge Cases, Warranty & Troubleshooting",
+          "questions": [
+            {
+              "id": "aerolume.2.1",
+              "question": "The Aerolume AP-700 shows E10. What should I do?"
+            },
+            {
+              "id": "aerolume.2.2",
+              "question": "Can I return an opened AP-700 filter set that I don't need?"
+            },
+            {
+              "id": "aerolume.2.3",
+              "question": "What warranty do the Aerolume AP-700, its fan motor and its sensors have for a customer in Germany?"
+            },
+            {
+              "id": "aerolume.2.4",
+              "question": "Does the Aerolume AP-700 handle rooms up to 120 square metres?"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "thermis",
+      "file": "05_Thermis_T3_Product_Guide.md",
+      "title": "Thermis T3 thermostat",
+      "categories": [
+        {
+          "id": "thermis.1",
+          "name": "Direct Fact & Spec Retrieval",
+          "questions": [
+            {
+              "id": "thermis.1.1",
+              "question": "Does the Thermis T3 need a C-wire?"
+            },
+            {
+              "id": "thermis.1.2",
+              "question": "How many Thermis Pucks can a T3 use, and how long does a Puck battery last?"
+            },
+            {
+              "id": "thermis.1.3",
+              "question": "Does the Thermis T3 work with a heat pump?"
+            },
+            {
+              "id": "thermis.1.4",
+              "question": "How big is the Thermis T3's screen?"
+            }
+          ]
+        },
+        {
+          "id": "thermis.2",
+          "name": "Kits, Calculations & Troubleshooting",
+          "questions": [
+            {
+              "id": "thermis.2.1",
+              "question": "How much would a Thermis T3 plus four Thermis Pucks cost in US dollars?"
+            },
+            {
+              "id": "thermis.2.2",
+              "question": "What is in the Solvane Comfort Kit, and what does it cost?"
+            },
+            {
+              "id": "thermis.2.3",
+              "question": "My Thermis T3 shows T206. Is something broken?"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "voltara",
+      "file": "06_Voltara_VB-10_Product_Guide.md, 16_Voltara_Certified_Installer_Directory_*.md",
+      "title": "Voltara VB-10 home battery and its installers",
+      "categories": [
+        {
+          "id": "voltara.1",
+          "name": "Direct Fact & Spec Retrieval",
+          "questions": [
+            {
+              "id": "voltara.1.1",
+              "question": "How much energy does a Voltara VB-10 store, and how many units can be stacked?"
+            },
+            {
+              "id": "voltara.1.2",
+              "question": "How much does the Voltara VB-10 cost in Germany, and is installation included?"
+            },
+            {
+              "id": "voltara.1.3",
+              "question": "Can I install the Voltara VB-10 myself?"
+            },
+            {
+              "id": "voltara.1.4",
+              "question": "What warranty does the Voltara VB-10 have, and when does it start?"
+            }
+          ]
+        },
+        {
+          "id": "voltara.2",
+          "name": "Calculations & Bundles",
+          "questions": [
+            {
+              "id": "voltara.2.1",
+              "question": "How much usable energy do three stacked Voltara VB-10 units store?"
+            },
+            {
+              "id": "voltara.2.2",
+              "question": "What would the restocking fee be on an uninstalled Voltara VB-10 returned in Germany?"
+            },
+            {
+              "id": "voltara.2.3",
+              "question": "What is in the Solvane Energy Kit, what does it cost, and how much does it save?"
+            }
+          ]
+        },
+        {
+          "id": "voltara.3",
+          "name": "Care+, Returns & Error Codes",
+          "questions": [
+            {
+              "id": "voltara.3.1",
+              "question": "How much is Solvane Care+ for the Voltara VB-10, and what is the deductible?"
+            },
+            {
+              "id": "voltara.3.2",
+              "question": "Would Care+ cover a Voltara VB-10 damaged in a basement flood?"
+            },
+            {
+              "id": "voltara.3.3",
+              "question": "What do the Voltara VB-10 error codes V305 and V310 mean?"
+            },
+            {
+              "id": "voltara.3.4",
+              "question": "Can I return a Voltara VB-10 after it has been installed?"
+            }
+          ]
+        },
+        {
+          "id": "voltara.4",
+          "name": "Certified Installers",
+          "questions": [
+            {
+              "id": "voltara.4.1",
+              "question": "Which Voltara certified installer is there in Cologne, and how many technicians does it have?"
+            },
+            {
+              "id": "voltara.4.2",
+              "question": "Which Voltara certified installer is in Munich, and what is its service radius?"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "guardian",
+      "file": "08_Guardian_Cam_G4_Product_Guide.md",
+      "title": "Guardian Cam G4 security camera",
+      "categories": [
+        {
+          "id": "guardian.1",
+          "name": "Direct Fact & Spec Retrieval",
+          "questions": [
+            {
+              "id": "guardian.1.1",
+              "question": "What is the Guardian Cam G4's video resolution and night vision range?"
+            },
+            {
+              "id": "guardian.1.2",
+              "question": "Does the Guardian Cam G4 need a subscription, and what do the Guardian Cloud plans cost?"
+            },
+            {
+              "id": "guardian.1.3",
+              "question": "What size microSD card does the Guardian Cam G4 take?"
+            },
+            {
+              "id": "guardian.1.4",
+              "question": "Is there a battery pack for the Guardian Cam G4, how long does it last, and what does it cost?"
+            },
+            {
+              "id": "guardian.1.5",
+              "question": "Is there a pole mount for the Guardian Cam G4?"
+            }
+          ]
+        },
+        {
+          "id": "guardian.2",
+          "name": "Calculations, Regions & Troubleshooting",
+          "questions": [
+            {
+              "id": "guardian.2.1",
+              "question": "How much would Guardian Cloud Plus cost for two cameras for a whole year?"
+            },
+            {
+              "id": "guardian.2.2",
+              "question": "How much do I save buying the Guardian Cam G4 three-pack instead of three single cameras?"
+            },
+            {
+              "id": "guardian.2.3",
+              "question": "Is the Guardian Cam G4's Familiar Faces feature available in Germany?"
+            },
+            {
+              "id": "guardian.2.4",
+              "question": "The Guardian Cam G4 shows error G502. What does it mean?"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hydra",
+      "file": "09_Hydra_WF-5_Product_Guide.md",
+      "title": "Hydra WF-5 water filter",
+      "categories": [
+        {
+          "id": "hydra.1",
+          "name": "Direct Fact & Spec Retrieval",
+          "questions": [
+            {
+              "id": "hydra.1.1",
+              "question": "What does the Hydra WF-5 filter out?"
+            },
+            {
+              "id": "hydra.1.2",
+              "question": "What is the Hydra WF-5's flow rate?"
+            },
+            {
+              "id": "hydra.1.3",
+              "question": "What does the Hydra WF-5 leak sensor do?"
+            }
+          ]
+        },
+        {
+          "id": "hydra.2",
+          "name": "Calculations & Warranty",
+          "questions": [
+            {
+              "id": "hydra.2.1",
+              "question": "What would the cartridges and the membrane for a Hydra WF-5 cost over four years?"
+            },
+            {
+              "id": "hydra.2.2",
+              "question": "What warranty does the Hydra WF-5 have for a customer in Germany?"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "policies",
+      "file": "10_Solvane_Warranty_Policy.txt, 11_Solvane_Terms_and_Conditions.txt, 12_Solvane_Returns_and_Shipping_Policy.md, 13_Solvane_Privacy_and_Data_Policy.md, 14_Solvane_Customer_FAQ.md",
+      "title": "Warranty, terms, returns and privacy policies",
+      "categories": [
+        {
+          "id": "policies.1",
+          "name": "Warranty & Care+",
+          "questions": [
+            {
+              "id": "policies.1.1",
+              "question": "What warranty does a Hub H2 bought in Germany have, compared with one bought in the United States?"
+            },
+            {
+              "id": "policies.1.2",
+              "question": "What warranty does a Hub H2 bought in India have?"
+            },
+            {
+              "id": "policies.1.3",
+              "question": "How long is a product covered after it is replaced under warranty?"
+            },
+            {
+              "id": "policies.1.4",
+              "question": "How quickly are mail-in warranty repairs done, and which products get advance replacement?"
+            },
+            {
+              "id": "policies.1.5",
+              "question": "Can I transfer my Solvane warranty when I sell my product second-hand?"
+            },
+            {
+              "id": "policies.1.6",
+              "question": "How many times can Solvane Care+ be renewed?"
+            }
+          ]
+        },
+        {
+          "id": "policies.2",
+          "name": "Orders, Payment, Shipping & Returns",
+          "questions": [
+            {
+              "id": "policies.2.1",
+              "question": "Can I pay for a Solvane order in instalments?"
+            },
+            {
+              "id": "policies.2.2",
+              "question": "What does return shipping cost if I change my mind about an order in the eurozone?"
+            },
+            {
+              "id": "policies.2.3",
+              "question": "What does standard shipping cost in the eurozone, and from what order value is it free?"
+            },
+            {
+              "id": "policies.2.4",
+              "question": "How soon is a refund paid after I return a product?"
+            },
+            {
+              "id": "policies.2.5",
+              "question": "If a product's price drops a week after delivery, do I get a price adjustment?"
+            },
+            {
+              "id": "policies.2.6",
+              "question": "How old do I have to be to create a Solvane account?"
+            },
+            {
+              "id": "policies.2.7",
+              "question": "How quickly are orders dispatched, and how long does a Voltara VB-10 order take?"
+            }
+          ]
+        },
+        {
+          "id": "policies.3",
+          "name": "Privacy & Data",
+          "questions": [
+            {
+              "id": "policies.3.1",
+              "question": "Where is Solvane cloud data stored for customers in Germany?"
+            },
+            {
+              "id": "policies.3.2",
+              "question": "How long is Guardian Cloud video kept after I cancel?"
+            },
+            {
+              "id": "policies.3.3",
+              "question": "Who can watch my Guardian Cloud videos?"
+            },
+            {
+              "id": "policies.3.4",
+              "question": "How long does Solvane keep voice history and support records?"
+            },
+            {
+              "id": "policies.3.5",
+              "question": "Does Solvane sell personal data, and how many data requests from authorities did it get in 2025?"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "service",
+      "file": "15_Solvane_Service_Center_Directory_*.md, 17_Solvane_Authorised_Retail_Partners.md, 18_Solvane_Spare_Parts_Catalog.md, 19_Solvane_Firmware_Release_History.md, 20_Solvane_Error_Code_Reference.md, 21_Solvane_Country_Appendix_*.md",
+      "title": "Service centres, retailers, parts, firmware and countries",
+      "categories": [
+        {
+          "id": "service.1",
+          "name": "Service Centres & Support",
+          "questions": [
+            {
+              "id": "service.1.1",
+              "question": "Who manages the Solvane service centre in Frankfurt, and how many repair bays does it have?"
+            },
+            {
+              "id": "service.1.2",
+              "question": "Is there a Voltara depot in Stuttgart, and who runs it?"
+            },
+            {
+              "id": "service.1.3",
+              "question": "Who manages the Solvane service centre in Toronto, and does it repair the Voltara VB-10?"
+            },
+            {
+              "id": "service.1.4",
+              "question": "What is the Solvane support phone number in Germany, and when can I call?"
+            },
+            {
+              "id": "service.1.5",
+              "question": "I live 200 km from the nearest Solvane service centre. What are my repair options?"
+            }
+          ]
+        },
+        {
+          "id": "service.2",
+          "name": "Country Rules",
+          "questions": [
+            {
+              "id": "service.2.1",
+              "question": "What does the Hub H2 cost in India, and how long is the return window there?"
+            },
+            {
+              "id": "service.2.2",
+              "question": "Is the Voltara VB-10 sold in India?"
+            },
+            {
+              "id": "service.2.3",
+              "question": "What is the return window for Solvane products in Japan?"
+            }
+          ]
+        },
+        {
+          "id": "service.3",
+          "name": "Retailers, Spare Parts & Firmware",
+          "questions": [
+            {
+              "id": "service.3.1",
+              "question": "Which authorised Solvane retailers are there in Germany?"
+            },
+            {
+              "id": "service.3.2",
+              "question": "Which authorised Solvane retailer in Germany stocks the Hydra WF-5?"
+            },
+            {
+              "id": "service.3.3",
+              "question": "How long does Solvane offer spare parts after a product's last sale?"
+            },
+            {
+              "id": "service.3.4",
+              "question": "What is the part number and price of the Hub H2 replacement backup battery?"
+            },
+            {
+              "id": "service.3.5",
+              "question": "What warranty does a genuine Solvane spare part carry?"
+            },
+            {
+              "id": "service.3.6",
+              "question": "What are the current firmware versions of the Thermis T3 and the Guardian Cam G4?"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

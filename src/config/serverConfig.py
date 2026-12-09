@@ -64,6 +64,7 @@ LLM_API_KEY_ENV_VARS = {
     "deepseek": "DEEPSEEK_API_KEY",
     "google_genai": "GEMINI_API_KEY",
     "xai": "XAI_API_KEY",
+    "meta": "META_API_KEY",
 }
 
 # Firestore reserves "(default)" for a project's unnamed database. This project's

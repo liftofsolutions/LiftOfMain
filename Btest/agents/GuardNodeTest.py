@@ -26,6 +26,9 @@ the support chat node, LangGraph and `searchRag`.
    outputs at times do - still has the message answered: the pick is
    taken from the refusal when it holds one, and otherwise the message
    goes on to support, with no message of the guard's.
+6. A guard with the calculator works out a sum in its reply as it
+   picks: its sums come before its reply, after its search when it
+   passes the message on. `meta_guard` is the same guard on Meta's Muse.
 
     uv run pytest Btest/agents -q
 """
@@ -63,7 +66,9 @@ from CustomerSupportAgentTest import (  # noqa: F401
     searchFor,
     textsOf,
 )
-from langchain_core.messages import AIMessage, ToolMessage
+from ChatModelNodeTest import ANSWER as RECORDED_ANSWER
+from ChatModelNodeTest import builtModels  # noqa: F401
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_openai.chat_models.base import OpenAIRefusalError
 
 from agents.agent import AgentNotRunnableError
@@ -76,7 +81,7 @@ from agents.agentStore import (
 )
 from agents.nodeManager import NodeManager
 from agents.nodes import INPUT_NODE_ID, OUTPUT_NODE_ID
-from agents.nodes.guardNode import GUARD_SEARCH_ID
+from agents.nodes.guardNode import GUARD_SEARCH_ID, MetaGuardNode
 from config import ServerConfig
 from documentProcessing import utilities
 from LLM import agentChatModel
@@ -400,3 +405,86 @@ class TestBuilt:
 
         with pytest.raises(AgentNotRunnableError, match="has no rag"):
             asyncio.run(guardManager.getAgent(PROJECT_ID, AGENT_ID))
+
+
+# What the guard's search finds, in the node-level tests.
+FOUND = "The Trek package is 4500 a person."
+
+
+def reserveGuard(
+    handler: str = "openai_guard", model: str = "gpt-5.5"
+) -> object:
+    """A guard with the calculator, reserved on `handler`, whose search of
+    the rag finds FOUND."""
+    guard = NodeManager().reserveNode(
+        handler,
+        nodeId="guard",
+        name="guard",
+        config={
+            "model": model,
+            "system_prompt": GUARD_PROMPT,
+            "rag": {"project_id": PROJECT_ID, "rag_id": RAG_ID},
+            "calculator": True,
+        },
+    )
+
+    async def search(toolCall: dict) -> str:
+        return FOUND
+
+    guard._search = search
+    return guard
+
+
+def guardState() -> dict:
+    """A run's state as the guard reads it: the customer's question."""
+    return {"inputMessage": QUESTION, "messages": [HumanMessage(QUESTION)]}
+
+
+class TestCalculator:
+    """A guard with the calculator, working a sum out as it picks."""
+
+    CHOICES = {"support": "support", OUTPUT_NODE_ID: "the end of the run."}
+
+    def testTurnedAwayItsSumComesBeforeItsReply(self, builtModels):
+        guard = reserveGuard()
+        [model] = builtModels
+        model.sums = ["3 * 4500"]
+        model.pick = OUTPUT_NODE_ID
+
+        added, picked = asyncio.run(guard.choose(guardState(), self.CHOICES))
+
+        [call, result, reply] = added
+        assert call.tool_calls[0]["name"] == "calculate"
+        assert result.text == "13500"
+        assert (reply, picked) == (AIMessage(RECORDED_ANSWER), OUTPUT_NODE_ID)
+
+    def testPassedOnItsSearchComesFirstThenItsSum(self, builtModels):
+        guard = reserveGuard()
+        [model] = builtModels
+        model.sums = ["3 * 4500"]
+        model.pick = "support"
+
+        added, picked = asyncio.run(guard.choose(guardState(), self.CHOICES))
+
+        assert [type(message) for message in added] == [
+            AIMessage,
+            ToolMessage,
+            AIMessage,
+            ToolMessage,
+            AIMessage,
+        ]
+        assert added[1] == ToolMessage(FOUND, tool_call_id=GUARD_SEARCH_ID)
+        assert added[3].text == "13500"
+        assert picked == "support"
+
+    def testMetaGuardIsTheSameGuardOnMuse(self, builtModels):
+        guard = reserveGuard("meta_guard", "muse-ember-1.0")
+        [model] = builtModels
+        model.sums = ["2 * 1999"]
+        model.pick = OUTPUT_NODE_ID
+
+        added, _ = asyncio.run(guard.choose(guardState(), self.CHOICES))
+
+        assert type(guard) is MetaGuardNode
+        assert model.settings["base_url"] == "https://api.meta.ai/v1"
+        assert added[1].text == "3998"

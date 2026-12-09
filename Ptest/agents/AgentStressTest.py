@@ -32,13 +32,13 @@ conversation if it is past 10000 tokens, after the agent has replied.
 In order:
 
 1. The dummy account and project are written to Firestore.
-2. `Ptest/docs/docs.rar` is indexed from its URL, through the rag
+2. `Ptest/docs/newDoc.rar` is indexed from its URL, through the rag
    endpoints, into a rag of the project.
 3. The template and its node types are written to Firestore by hand.
 4. The agent is configured through its endpoint, running the template,
    then given the rag through its own.
 5. One warm-up query builds the agent; its time is kept apart.
-6. QUERY_COUNT queries - the questions of `question.json` in turn, each
+6. QUERY_COUNT queries - the questions of `solvaneQuestion.json` in turn, each
    with a new `convoId` - are sent AT_ONCE at a time, and each is timed
    from its request to its answer.
 7. The report - how many were answered, the times, the throughput, the
@@ -127,10 +127,12 @@ SUPPORT_MAX_TOKENS = 300
 # The agent stressed: one of FLOWS.
 FLOW = os.environ.get("AGENT_STRESS_FLOW", "fastSupport")
 # What each model costs, in dollars per million tokens - input, cached
-# input, output - as OpenAI's pricing page gave it on 2026-10-26.
+# input, output - as OpenAI's pricing page gave it on 2026-10-26, and
+# Meta's for Muse Ember, up to 200K input tokens, on 2026-12-07.
 PRICES = {
     "gpt-6-luna": (0.10, 0.01, 0.50),
     "gpt-5.4-mini": (0.75, 0.075, 4.50),
+    "muse-ember-1.0": (0.10, 0.004, 0.50),
 }
 # What starts a line of the server's log giving a model call's tokens,
 # as `LLM.usageLog` writes it; and the tokens it counts.

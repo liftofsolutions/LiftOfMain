@@ -10,9 +10,9 @@ on the OpenAI API rates the chunks. Nothing from `src/` is imported.
 In order:
 
 1. Health (`/health`) and heartbeat (`/status`).
-2. Create a job, submit `Ptest/docs/docs.rar` to it, and follow its status
+2. Create a job, submit `Ptest/docs/newDoc.rar` to it, and follow its status
    until it ends.
-3. Ask every question in `Ptest/docs/question.json`, and have JUDGE_MODEL
+3. Ask every question in `Ptest/docs/solvaneQuestion.json`, and have JUDGE_MODEL
    score each question's chunks together from 0 to 10. How many chunks a
    query returns is the server's setting: it is started with
    `RAG_QUERY_TOP_K` set to TOP_K.
@@ -68,8 +68,8 @@ from dummyData import (
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DOCS_FOLDER = PROJECT_ROOT / "Ptest" / "docs"
-ARCHIVE_NAME = "docs.rar"
-QUESTIONS_PATH = DOCS_FOLDER / "question.json"
+ARCHIVE_NAME = "newDoc.rar"
+QUESTIONS_PATH = DOCS_FOLDER / "solvaneQuestion.json"
 RESULTS_FOLDER = PROJECT_ROOT / "Ptest" / "results"
 RUN_STAMP = f"{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
 
@@ -351,7 +351,7 @@ def dummy() -> Iterator[DummyData]:
 
 @pytest.fixture(scope="module")
 def documentLink() -> Iterator[str]:
-    """A link to `docs.rar`, served over http for the job to download."""
+    """A link to `newDoc.rar`, served over http for the job to download."""
     handler = functools.partial(QuietHandler, directory=str(DOCS_FOLDER))
     fileServer = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=fileServer.serve_forever, daemon=True).start()
@@ -584,7 +584,7 @@ def groupBy(rows: list[dict], key: str) -> dict[str, list[dict]]:
 
 
 def reportOf(rag: dict, rated: list[dict]) -> dict:
-    """The run's scores, in the documents and categories of question.json."""
+    """The run's scores, in the documents and categories of the questions."""
     return {
         "finishedAt": datetime.now(timezone.utc).isoformat(),
         "judgeModel": JUDGE_MODEL,

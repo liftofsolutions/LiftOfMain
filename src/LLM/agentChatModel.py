@@ -70,14 +70,23 @@ def buildChatModel(
     """The chat model for a role on the given provider and model.
 
     `overrides` replace the model's settings from `configLLM.json`, one by
-    one - a chat model node's own temperature, say.
+    one - a chat model node's own temperature, say. A model's settings may
+    name its own `model_provider` and `base_url`.
 
     Raises:
         KeyError: If the provider or model is not in `configLLM.json`, or
             the role is not in `systemPrompt.json`.
+        ValueError: If a model with its own `base_url` has no key, as
+            another provider's would be sent there in its place.
     """
-    settings = {**CONFIG_LLM[provider][model], **(overrides or {})}
+    settings = {
+        "model_provider": provider,
+        **CONFIG_LLM[provider][model],
+        **(overrides or {}),
+    }
     apiKey = getServerConfig().llmApiKeys.get(provider)
+    if not apiKey and "base_url" in settings:
+        raise ValueError(f"Provider {provider!r} has no API key configured.")
     # Without a configured key the provider falls back to its own lookup.
     keyArgs = {"api_key": apiKey} if apiKey else {}
     return ChatModel(
@@ -86,7 +95,5 @@ def buildChatModel(
         model=model,
         settings=settings,
         systemPrompt=getSystemPrompt(role, provider, model),
-        llm=init_chat_model(
-            model, model_provider=provider, **settings, **keyArgs
-        ),
+        llm=init_chat_model(model, **settings, **keyArgs),
     )

@@ -9,9 +9,9 @@
     graph.add_node(reply.nodeId, reply)
 
 One node per provider in `LLM/configLLM.json`: `openai_chat`,
-`gemini_chat`, `deepseek_chat` and `xai_chat`. They take no credential:
-each calls its provider with the platform's key, as `LLM` reads it from
-the server's configuration.
+`gemini_chat`, `deepseek_chat`, `xai_chat` and `meta_chat`. They take no
+credential: each calls its provider with the platform's key, as `LLM`
+reads it from the server's configuration.
 
 Configuring a node builds its chat model from the config it is reserved
 with; deconfiguring it deletes the model along with the config. The
@@ -33,15 +33,16 @@ config picks:
   default temperature, so LangChain drops any other. A reasoning model
   counts its reasoning in `max_tokens`.
 * how much the model reasons before it answers - optional, its
-  provider's own: `reasoning_effort` on OpenAI and Gemini - "none",
-  "minimal", "low", "medium" or "high", as the model takes them; a
-  gpt-6 model calls tools - a search, a pick - only at "none"; `thinking`
-  on DeepSeek - false
-  to answer without thinking, which its forced tool calls, as a node
-  picking where a run goes makes them, need.
+  provider's own: `reasoning_effort` on OpenAI, Gemini and Meta -
+  "none", "minimal", "low", "medium" or "high", as the model takes them;
+  a gpt-6 model calls tools - a search, a pick - only at "none"; Meta's
+  Muse always reasons, from "minimal" up, and at "max" unless told;
+  `thinking` on DeepSeek - false to answer without thinking, which its
+  forced tool calls, as a node picking where a run goes makes them, need.
 * `calculator` - optional; true lets the model work out arithmetic
   with CALCULATOR_TOOL, exactly, as `agents.nodes.calculator` does,
-  and tells it, after its prompt, to work out every sum so.
+  and tells it, after its prompt, to work out every sum so - as it
+  answers, and, on OpenAI's API, as it picks where a run goes.
 * `rag_search` - optional; true lets the model search the agent's
   knowledge base, the rag its record names, which the agent hands the
   node as it reserves it, in `rag`: `{"project_id", "rag_id"}`.
@@ -67,20 +68,24 @@ at a time, and answers from what it found; a node with `calculator`
 binds CALCULATOR_TOOL too, or alone. Each call of a tool, and its
 result, is added to `messages` before the answer, so the nodes after
 it read what the answer was made of. A model still calling tools
-after MAX_TOOL_ROUNDS rounds is asked to answer with what it has.
+after MAX_TOOL_ROUNDS rounds is asked to answer with what it has: with
+its tools bound and `tool_choice` "none", or, on a provider that takes
+no such choice - Meta's - with none bound.
 
 `choose` sends the same, for a node with several edges out, and has the
 model answer as structured output, in the shape `nextStepOf` gives: its
 answer, and the id of the node the conversation goes on to, out of the
 choices it is given - so it can pick none but those, through
 `pickNextStep`, which takes an answer OpenAI hands back as a refusal,
-and goes on past a true refusal, so neither fails the run. It hands back
-the messages the node adds - the answer; a guard's search too, see
-`agents.nodes.guardNode`, whose class `searchesWhilePicking` - and the
-pick. A graph runs such a node as a `ChoosingNode`, which adds them to
-`messages` - not as the run's answer: a picking node steers the run, as
-a reviewer saying what to change does - and sends the run on to the
-node picked. It counts
+and goes on past a true refusal, so neither fails the run. A node with
+`calculator` on OpenAI's API - OpenAI's or Meta's - may call it in the
+same requests, before it answers, so a guard answering with a sum works
+it out. It hands back the messages the node adds - its sums and the
+answer; a guard's search too, see `agents.nodes.guardNode`, whose class
+`searchesWhilePicking` - and the pick. A graph runs such a node as a
+`ChoosingNode`, which adds them to `messages` - not as the run's answer:
+a picking node steers the run, as a reviewer saying what to change does
+- and sends the run on to the node picked. It counts
 its picks in its `nodeDetails`, `{"picks": {nodeId: count}}`, and offers
 its model no node it has picked as often as its `pick_limits` say; with
 one node left to pick, the model is not asked, and the run goes on
@@ -90,6 +95,7 @@ the next one unread.
 
 import logging
 import math
+from collections.abc import Awaitable, Callable
 from typing import ClassVar, Literal
 
 from langchain_core.messages import (
@@ -100,6 +106,7 @@ from langchain_core.messages import (
 )
 from langchain_openai.chat_models.base import OpenAIRefusalError
 from langgraph.types import Command
+from openai import BadRequestError
 from pydantic import BaseModel, Field, ValidationError, create_model
 
 from agents.nodes.calculator import (
@@ -167,6 +174,8 @@ MAX_TOOL_ROUNDS = 5
 # The config key that gives a node the calculator.
 CALCULATOR = "calculator"
 NOTHING_FOUND = "Nothing in the knowledge base answers it."
+# The code of a request a provider's content filter blocks.
+CONTENT_FILTERED = "content_policy_violation"
 
 
 def nextStepOf(choices: dict[str, str]) -> type[BaseModel]:
@@ -188,49 +197,136 @@ def nextStepOf(choices: dict[str, str]) -> type[BaseModel]:
 
 
 async def pickNextStep(
-    llm, choices: dict[str, str], messages: list[BaseMessage], name: str
-) -> tuple[str | None, str]:
-    """The answer the model `llm` gives `messages`, and its pick of
-    `choices`, asked in the shape `nextStepOf` gives - for the node
-    `name`, as the log names it.
+    llm,
+    choices: dict[str, str],
+    messages: list[BaseMessage],
+    name: str,
+    tools: list[dict] | None = None,
+    callTool: Callable[[dict], Awaitable[str]] | None = None,
+) -> tuple[list[BaseMessage], str | None, str]:
+    """The model `llm`'s calls of its `tools`, its answer to `messages`,
+    and its pick of `choices`, asked in the shape `nextStepOf` gives - for
+    the node `name`, as the log names it.
+
+    With `tools` - a calculator - the model may call them before it
+    answers, in the same request as its answer, as `workOutNextStep` asks:
+    each call, and its result from `callTool`, is handed back first, so
+    the nodes after it read what the answer was made of. With none, the
+    calls are none.
 
     OpenAI's structured outputs at times hand back a valid answer in the
     response's refusal, which LangChain raises as OpenAIRefusalError. A
     refusal that is an answer in the shape is taken as the answer. One
-    that is not goes on to the first choice that is not the output node -
-    a guard is told to pass a message on when unsure - with no answer,
-    None. Both are logged.
+    that is not, and a request the provider's content filter blocks -
+    Meta's blocks harmless questions at times - go on to the first choice
+    that is not the output node - a guard is told to pass a message on
+    when unsure - with no answer, None. Each is logged.
 
     Raises:
         OpenAIRefusalError: If a refusal is no answer, and every choice is
             the output node.
+        BadRequestError: If the provider refuses the request for anything
+            but its content filter, or it does and every choice is the
+            output node.
     """
     shape = nextStepOf(choices)
+    worked: list[BaseMessage] = []
     try:
-        nextStep = await llm.with_structured_output(shape).ainvoke(messages)
+        if tools:
+            nextStep = await workOutNextStep(
+                llm, shape, messages, tools, callTool, worked
+            )
+        else:
+            nextStep = await llm.with_structured_output(shape).ainvoke(
+                messages
+            )
     except OpenAIRefusalError as refusal:
         try:
             nextStep = shape.model_validate_json(str(refusal))
         except ValidationError:
-            goOn = next(
-                (choice for choice in choices if choice != OUTPUT_NODE_ID),
-                None,
-            )
-            if goOn is None:
-                raise refusal
-            LOGGER.warning(
-                "Node %r was refused an answer: %s. Going on to %r.",
-                name,
-                refusal,
-                goOn,
-            )
-            return None, goOn
+            return worked, None, goOnPast(refusal, choices, name)
         LOGGER.warning(
             "Node %r gave its answer as a refusal; taking its pick %r.",
             name,
             nextStep.next,
         )
-    return nextStep.message, nextStep.next
+    except BadRequestError as refused:
+        if refused.code != CONTENT_FILTERED:
+            raise
+        return worked, None, goOnPast(refused, choices, name)
+    return worked, nextStep.message, nextStep.next
+
+
+def goOnPast(
+    refusal: Exception, choices: dict[str, str], name: str
+) -> str:
+    """The first of `choices` that is not the output node, for the node
+    `name` whose pick was refused, `refusal`: logged.
+
+    Raises:
+        Exception: `refusal`, if every choice is the output node.
+    """
+    goOn = next(
+        (choice for choice in choices if choice != OUTPUT_NODE_ID), None
+    )
+    if goOn is None:
+        raise refusal
+    LOGGER.warning(
+        "Node %r was refused an answer: %s. Going on to %r.",
+        name,
+        refusal,
+        goOn,
+    )
+    return goOn
+
+
+async def workOutNextStep(
+    llm,
+    shape: type[BaseModel],
+    messages: list[BaseMessage],
+    tools: list[dict],
+    callTool: Callable[[dict], Awaitable[str]],
+    worked: list[BaseMessage],
+) -> BaseModel:
+    """The model `llm`'s answer to `messages` in `shape`, once it has
+    called its `tools` as it needs: each request lets it answer or call
+    them, so a pick with no sum in it takes one request, as without them.
+    Each call, and its result from `callTool`, is added to `worked`. A
+    model still calling them after MAX_TOOL_ROUNDS rounds is asked to
+    answer with what it has.
+
+    OpenAI's SDK takes a structured answer only beside strict tools, and
+    LangChain makes a tool strict only from its function, not from a tool
+    already in OpenAI's format: so each is sent as its function, strict.
+    Meta's API writes a line of text beside its tool calls, which the SDK,
+    given the shape as a class, would read as the answer and fail on: so
+    the shape goes as its JSON schema, and its answer is checked here,
+    once there are no calls.
+
+    Raises:
+        Exception: The parsing error, if it answers in no shape.
+        ValidationError: If its answer is not in the shape.
+    """
+    picker = llm.with_structured_output(
+        shape.model_json_schema(),
+        tools=[tool["function"] for tool in tools],
+        include_raw=True,
+        strict=True,
+    )
+    for _ in range(MAX_TOOL_ROUNDS):
+        picked = await picker.ainvoke([*messages, *worked])
+        answer = picked["raw"]
+        if not answer.tool_calls:
+            if picked["parsed"] is None:
+                raise picked["parsing_error"]
+            return shape.model_validate(picked["parsed"])
+        worked.append(answer)
+        for toolCall in answer.tool_calls:
+            result = await callTool(toolCall)
+            worked.append(ToolMessage(result, tool_call_id=toolCall["id"]))
+    return await llm.with_structured_output(shape).ainvoke(
+        [*messages, *worked]
+    )
 
 
 class ChatModelNode(NodeBase):
@@ -244,6 +340,12 @@ class ChatModelNode(NodeBase):
     # Whether it searches its rag as it picks where the run goes, as a
     # guard does: a node that picks searches no rag, but such a node.
     searchesWhilePicking: ClassVar[bool] = False
+    # Whether its model may call its calculator as it picks: one on
+    # OpenAI's API, which takes tools with a structured answer.
+    picksWithTools: ClassVar[bool] = False
+    # Whether its provider takes tool_choice "none", asking for an answer
+    # with the tools still bound; Meta's takes only "auto".
+    takesNoToolChoice: ClassVar[bool] = True
     # The role in `systemPrompt.json` whose prompt it sends when its
     # config has none.
     role: ClassVar[str] = DEFAULT_ROLE
@@ -353,7 +455,9 @@ class ChatModelNode(NodeBase):
                 added.append(
                     ToolMessage(result, tool_call_id=toolCall["id"])
                 )
-        answerer = self.chatModel.llm.bind_tools(tools, tool_choice="none")
+        answerer = self.chatModel.llm
+        if self.takesNoToolChoice:
+            answerer = answerer.bind_tools(tools, tool_choice="none")
         added.append(await answerer.ainvoke([*messages, *added]))
         return added
 
@@ -395,19 +499,26 @@ class ChatModelNode(NodeBase):
         the conversation to go on to.
 
         `choices` holds the ids of the nodes it may pick, each with what
-        the model reads of it.
+        the model reads of it. A node with `calculator`, whose class
+        `picksWithTools`, may work its sums out first: its calls and their
+        results come before its answer.
         """
         # Its answer reaches the customer only if it may pick the output
         # node - a guard turning a message away - not a reviewer's note.
         toCustomer = OUTPUT_NODE_ID in choices
-        message, nextNodeId = await pickNextStep(
+        tools = []
+        if self.picksWithTools and self.config.get(CALCULATOR):
+            tools.append(CALCULATOR_TOOL)
+        worked, message, nextNodeId = await pickNextStep(
             self.chatModel.llm,
             choices,
             await self._messagesFor(state, toCustomer),
             self.name,
+            tools,
+            self._callTool,
         )
-        added = [] if message is None else [AIMessage(message)]
-        return added, nextNodeId
+        answered = [] if message is None else [AIMessage(message)]
+        return [*worked, *answered], nextNodeId
 
     async def _messagesFor(
         self, state: dict, toCustomer: bool = True
@@ -439,6 +550,7 @@ class OpenAIChatNode(ChatModelNode):
     handler = "openai_chat"
     provider = "openai"
     reasoningSetting = "reasoning_effort"
+    picksWithTools = True
     description = "Answers the conversation with an OpenAI chat model."
 
 
@@ -473,6 +585,18 @@ class XAIChatNode(ChatModelNode):
     handler = "xai_chat"
     provider = "xai"
     description = "Answers the conversation with an xAI Grok chat model."
+
+
+class MetaChatNode(ChatModelNode):
+    """A chat model node on Meta's Model API: a Muse model, called over
+    its OpenAI-compatible API."""
+
+    handler = "meta_chat"
+    provider = "meta"
+    reasoningSetting = "reasoning_effort"
+    picksWithTools = True
+    takesNoToolChoice = False
+    description = "Answers the conversation with a Meta Muse chat model."
 
 
 class ChoosingNode:

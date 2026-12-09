@@ -42,9 +42,9 @@ environment wins over the file.
 | `RAG_QUERY_TOP_K`                | Chunks a query returns: 10, at most 20    |
 | `RAG_UNRAR_TOOL`                 | Optional unrar to read `.rar` with        |
 
-`OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY` and `XAI_API_KEY`
-are the platform's keys for the agents' chat models (`src/LLM/`): every
-chat model node calls its provider with them. A WhatsApp or LINE
+`OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`
+and `META_API_KEY` are the platform's keys for the agents' chat models
+(`src/LLM/`): every chat model node calls its provider with them. A WhatsApp or LINE
 node's own keys are in its config, not here.
 
 Rar files are read by an external tool. Windows has one (`tar.exe`); on
@@ -249,8 +249,8 @@ an agent's traffic to the same one.
 
 | Handler | Does |
 | --- | --- |
-| `openai_chat`, `gemini_chat`, `deepseek_chat`, `xai_chat` | Answer the conversation; with `rag_search`, search the agent's rag; with `calculator`, work every sum out exactly |
-| `openai_guard` | Passes a message on to support, or turns it away with its own reply, and searches the rag as it picks |
+| `openai_chat`, `gemini_chat`, `deepseek_chat`, `xai_chat`, `meta_chat` | Answer the conversation; with `rag_search`, search the agent's rag; with `calculator`, work every sum out exactly |
+| `openai_guard`, `meta_guard` | Passes a message on to support, or turns it away with its own reply, and searches the rag as it picks; with `calculator`, works out a sum in its own reply |
 | `chat_history` | Keeps the conversation's turns, summarised once they grow long |
 | `openai_knowledge_gap` | After the reply, finds what the business's information lacked to answer it |
 | `whatsapp`, `line` | Io nodes: receive a provider's events through a trigger, and send the answers back |
@@ -261,7 +261,13 @@ calculation takes. It is worked out on this server, exactly, in
 decimals; only arithmetic is read - numbers, operators, brackets,
 `round`, `abs`, `min` and `max` - never run as code. The model is told
 to calculate only with figures the customer gave or a search found, and
-to say it does not know a missing figure rather than make one up.
+to say it does not know a missing figure rather than make one up. A
+guard with `calculator: true` (on OpenAI or Meta) may call it in the same
+requests it picks with, so a guard answering a price itself works it
+out too, at no extra request when there is no sum.
+
+`meta_chat` and `meta_guard` run Meta's Muse Ember (`muse-ember-1.0`)
+over Meta's OpenAI-compatible Model API, with `META_API_KEY`.
 
 A typical customer agent runs `input -> guard -> support -> gaps ->
 history -> output`, the guard sending what it turns away straight to
@@ -331,8 +337,8 @@ uv run pytest Ptest -q   # product tests: through the routes
 uv run pytest -q         # both
 ```
 
-The Ptest starts the server itself, indexes `Ptest/docs/docs.rar` and asks
-every question in `Ptest/docs/question.json`; `gpt-6-luna` scores each
+The Ptest starts the server itself, indexes `Ptest/docs/newDoc.rar` and asks
+every question in `Ptest/docs/solvaneQuestion.json`; `gpt-6-luna` scores each
 question's chunks from 0 to 10. It uses the real Firestore, Pinecone and
 OpenAI in `test.env`, and costs a few cents a run. Add `-s` to see the
 scores; the full report and the server's log land in `Ptest/results/`.

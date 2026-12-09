@@ -129,7 +129,7 @@ class FastSupportNode(OpenAIChatNode):
     async def _guard(self, state: dict) -> tuple[AIMessage, str]:
         """The guard's message, and its pick of GUARD_CHOICES, sent what a
         chat model node is - its own prompt first."""
-        message, nextNodeId = await pickNextStep(
+        _, message, nextNodeId = await pickNextStep(
             self.guardModel.llm,
             GUARD_CHOICES,
             await self._guardMessagesFor(state),

@@ -35,10 +35,17 @@ import asyncio
 import json
 import logging
 
+import httpx
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import (
+    AIMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langchain_openai.chat_models.base import OpenAIRefusalError
 from langgraph.graph import END, START, MessagesState, StateGraph
+from openai import BadRequestError
 from pydantic import ValidationError
 
 from agents.nodeManager import NodeManager
@@ -46,10 +53,16 @@ from agents.nodes import (
     ChatModelNode,
     DeepSeekChatNode,
     GeminiChatNode,
+    MetaChatNode,
     OpenAIChatNode,
     XAIChatNode,
 )
-from agents.nodes.chatModelNode import NEXT_ABOUT, nextStepOf
+from agents.nodes.calculator import CALCULATOR_TOOL
+from agents.nodes.chatModelNode import (
+    MAX_TOOL_ROUNDS,
+    NEXT_ABOUT,
+    nextStepOf,
+)
 from config import ServerConfig
 from LLM import agentChatModel
 
@@ -71,7 +84,10 @@ AGENT_DETAILS = {
     "serviceTone": "polite and very courteous",
     "primaryObjective": "help customers resolve their needs",
 }
-PLATFORM_KEYS = {"openai": "platform-openai-key"}
+PLATFORM_KEYS = {
+    "openai": "platform-openai-key",
+    "meta": "platform-meta-key",
+}
 
 HANDLER_CASES = [
     # handler, its node class, its provider, one of its models
@@ -80,6 +96,13 @@ HANDLER_CASES = [
     ("deepseek_chat", DeepSeekChatNode, "deepseek", "deepseek-v4-flash"),
     ("xai_chat", XAIChatNode, "xai", "grok-4.5"),
 ]
+
+# How a model is asked to answer in a shape: plainly, or with its tools,
+# its raw answer and strict - each tool sent as its function, which
+# LangChain makes strict, as OpenAI's SDK needs beside a shape.
+PLAIN = {"include_raw": False, "strict": None}
+WITH_TOOLS = {"include_raw": True, "strict": True}
+STRICT_CALCULATOR = CALCULATOR_TOOL["function"]
 
 # Where a node may send the conversation next: each id, with what the
 # model reads of it.
@@ -107,7 +130,10 @@ class RecordingModel:
     was built with, and every list of messages it was sent. Asked to
     answer in a shape, it keeps the shape, and picks `pick` - or, given a
     `refusal`, raises it as OpenAI's structured outputs can: a test sets
-    them.
+    them. Given `sums`, it first calls the calculator once for each, in
+    turn, before it answers; `unshaped`, it answers in no shape; given an
+    `error`, it raises it, as a provider refusing the request does. It
+    keeps the tools it was offered each time, and how: `offered`.
     """
 
     def __init__(self, model: str, settings: dict) -> None:
@@ -118,33 +144,85 @@ class RecordingModel:
         self.shapes: list[type] = []
         self.pick: str | None = None
         self.refusal: str | None = None
+        self.error: Exception | None = None
+        self.sums: list[str] = []
+        self.unshaped = False
+        self.offered: list[tuple[list | None, dict]] = []
+
+    def nextSum(self) -> AIMessage | None:
+        """A call of the calculator for the next of its sums, if any is
+        left."""
+        if not self.sums:
+            return None
+        call = {
+            "name": "calculate",
+            "args": {"expression": self.sums.pop(0)},
+            "id": f"sum-{len(self.received)}",
+        }
+        return AIMessage("", tool_calls=[call])
 
     async def ainvoke(self, messages: list) -> AIMessage:
-        """Keep `messages`, and answer with ANSWER."""
+        """Keep `messages`, and call for its next sum, or answer with
+        ANSWER."""
         self.received.append(list(messages))
-        return AIMessage(ANSWER)
+        return self.nextSum() or AIMessage(ANSWER)
 
-    def with_structured_output(self, shape: type) -> "ShapedModel":
-        """The model, answering in `shape`."""
+    def bind_tools(self, tools: list, **settings) -> "RecordingModel":
+        """The model, with `tools` bound: kept, with their settings."""
+        self.offered.append((tools, settings))
+        return self
+
+    def with_structured_output(
+        self,
+        shape: type,
+        tools: list | None = None,
+        include_raw: bool = False,
+        strict: bool | None = None,
+    ) -> "ShapedModel":
+        """The model, answering in `shape` - with `tools` too, if given,
+        and its raw answer with it, `include_raw`, as LangChain's OpenAI
+        chat model does."""
         self.shapes.append(shape)
-        return ShapedModel(self, shape)
+        how = {"include_raw": include_raw, "strict": strict}
+        self.offered.append((tools, how))
+        return ShapedModel(self, shape, include_raw)
 
 
 class ShapedModel:
     """A `RecordingModel` answering in a shape: ANSWER, and its pick."""
 
-    def __init__(self, model: RecordingModel, shape: type) -> None:
-        """`model`, answering in `shape`."""
+    def __init__(
+        self, model: RecordingModel, shape: type, includeRaw: bool = False
+    ) -> None:
+        """`model`, answering in `shape`, with its raw answer if
+        `includeRaw`."""
         self.model = model
         self.shape = shape
+        self.includeRaw = includeRaw
 
     async def ainvoke(self, messages: list) -> object:
         """Keep `messages`, and answer in the shape, with the pick - or
-        raise the refusal, if there is one."""
+        raise the refusal, if there is one. With its raw answer, it calls
+        for its next sum first, if any is left."""
         self.model.received.append(list(messages))
         if self.model.refusal is not None:
             raise OpenAIRefusalError(self.model.refusal)
-        return self.shape(message=ANSWER, next=self.model.pick)
+        if self.model.error is not None:
+            raise self.model.error
+        if not self.includeRaw:
+            return self.shape(message=ANSWER, next=self.model.pick)
+        call = self.model.nextSum()
+        if call is not None:
+            return {"raw": call, "parsed": None, "parsing_error": None}
+        if self.model.unshaped:
+            return {
+                "raw": AIMessage(ANSWER),
+                "parsed": None,
+                "parsing_error": ValueError("Not in the shape."),
+            }
+        picked = {"message": ANSWER, "next": self.model.pick}
+        raw = AIMessage(json.dumps(picked))
+        return {"raw": raw, "parsed": picked, "parsing_error": None}
 
 
 @pytest.fixture
@@ -529,6 +607,259 @@ class TestRefusal:
         model.refusal = "I'm sorry, I can't help with that."
 
         with pytest.raises(OpenAIRefusalError):
+            asyncio.run(
+                node.choose(buildState(), {"output": "the end of the run."})
+            )
+
+
+class TestMeta:
+    """A Muse model on Meta's Model API, called through LangChain's OpenAI
+    chat model at Meta's own URL, with Meta's own key."""
+
+    def testMetaHandlerReservesAMuseNodeOnMetasApi(self, builtModels):
+        node = reserveReply(
+            NodeManager(), "meta_chat", model="muse-ember-1.0"
+        )
+
+        assert type(node) is MetaChatNode
+        [model] = builtModels
+        assert model.model == "muse-ember-1.0"
+        assert model.settings == {
+            "model_provider": "openai",
+            "base_url": "https://api.meta.ai/v1",
+            "api_key": "platform-meta-key",
+            "max_tokens": 1024,
+            "timeout": 60,
+            "temperature": 0.3,
+            "reasoning_effort": "low",
+        }
+
+    def testItsReasoningIsTheConfigsOverMusesDefault(self, builtModels):
+        reserveReply(
+            NodeManager(),
+            "meta_chat",
+            model="muse-ember-1.0",
+            reasoning_effort="minimal",
+        )
+
+        [model] = builtModels
+        assert model.settings["reasoning_effort"] == "minimal"
+
+    def testWithNoMetaKeyItIsRefusedAndOpenAIsKeyNeverSent(
+        self, builtModels, monkeypatch
+    ):
+        serverConfig = ServerConfig(
+            llmApiKeys={"openai": "platform-openai-key"}
+        )
+        monkeypatch.setattr(
+            agentChatModel, "getServerConfig", lambda: serverConfig
+        )
+
+        with pytest.raises(ValueError, match="no API key"):
+            reserveReply(NodeManager(), "meta_chat", model="muse-ember-1.0")
+        assert builtModels == []
+
+    def testAModelStillCallingToolsAnswersWithNoneBound(self, builtModels):
+        node = reserveReply(
+            NodeManager(), "meta_chat", model="muse-ember-1.0", calculator=True
+        )
+        [model] = builtModels
+        model.sums = ["1 + 1"] * MAX_TOOL_ROUNDS
+
+        answered = asyncio.run(node(buildState()))
+
+        assert answered["answer"] == ANSWER
+        assert model.offered == [([CALCULATOR_TOOL], {})]
+
+    def testOpenAIIsAskedToAnswerWithItsToolsBoundAndNoneChosen(
+        self, builtModels
+    ):
+        node = reserveReply(NodeManager(), calculator=True)
+        [model] = builtModels
+        model.sums = ["1 + 1"] * MAX_TOOL_ROUNDS
+
+        asyncio.run(node(buildState()))
+
+        assert model.offered == [
+            ([CALCULATOR_TOOL], {}),
+            ([CALCULATOR_TOOL], {"tool_choice": "none"}),
+        ]
+
+
+class TestCalculatorWhenChoosing:
+    """A node with the calculator working its sums out as it picks, in the
+    same requests as its pick."""
+
+    def testItsSumIsWorkedOutBeforeItsAnswer(self, builtModels):
+        node = reserveReply(NodeManager(), calculator=True)
+        [model] = builtModels
+        model.sums = ["3 * 4500 + 1999"]
+        model.pick = "output"
+
+        added, picked = asyncio.run(node.choose(buildState(), CHOICES))
+
+        [call, result, answer] = added
+        assert call.tool_calls[0]["args"] == {"expression": "3 * 4500 + 1999"}
+        callId = call.tool_calls[0]["id"]
+        assert result == ToolMessage("15499", tool_call_id=callId)
+        assert (answer, picked) == (AIMessage(ANSWER), "output")
+        assert model.received[1][-2:] == [call, result]
+
+    def testWithNoSumItTakesOneRequest(self, builtModels):
+        node = reserveReply(NodeManager(), calculator=True)
+        [model] = builtModels
+        model.pick = HANDOFF_ID
+
+        added, picked = asyncio.run(node.choose(buildState(), CHOICES))
+
+        assert (added, picked) == ([AIMessage(ANSWER)], HANDOFF_ID)
+        assert len(model.received) == 1
+        assert model.offered == [([STRICT_CALCULATOR], WITH_TOOLS)]
+        # The shape as its JSON schema, not a class, so the SDK leaves the
+        # text Meta writes beside a tool call alone.
+        assert model.shapes == [nextStepOf(CHOICES).model_json_schema()]
+
+    def testAPickOutsideTheChoicesIsRefused(self, builtModels):
+        node = reserveReply(NodeManager(), calculator=True)
+        [model] = builtModels
+        model.pick = "elsewhere"
+
+        with pytest.raises(ValidationError):
+            asyncio.run(node.choose(buildState(), CHOICES))
+
+    def testWithoutTheCalculatorItIsOfferedNoTools(self, builtModels):
+        node = reserveReply(NodeManager())
+        [model] = builtModels
+        model.pick = "output"
+
+        asyncio.run(node.choose(buildState(), CHOICES))
+
+        assert model.offered == [(None, PLAIN)]
+
+    def testAMuseNodeWorksItsSumsOutToo(self, builtModels):
+        node = reserveReply(
+            NodeManager(), "meta_chat", model="muse-ember-1.0", calculator=True
+        )
+        [model] = builtModels
+        model.sums = ["2 * 1999"]
+        model.pick = "output"
+
+        added, _ = asyncio.run(node.choose(buildState(), CHOICES))
+
+        callId = added[0].tool_calls[0]["id"]
+        assert added[1] == ToolMessage("3998", tool_call_id=callId)
+
+    def testANodeOffOpenAIsApiPicksWithoutIt(self, builtModels):
+        node = reserveReply(
+            NodeManager(),
+            "gemini_chat",
+            model="gemini-3.5-flash",
+            calculator=True,
+        )
+        [model] = builtModels
+        model.pick = "output"
+
+        asyncio.run(node.choose(buildState(), CHOICES))
+
+        assert model.offered == [(None, PLAIN)]
+
+    def testAModelStillCallingIsAskedToPickWithWhatItHas(
+        self, builtModels
+    ):
+        node = reserveReply(NodeManager(), calculator=True)
+        [model] = builtModels
+        model.sums = ["1 + 1"] * MAX_TOOL_ROUNDS
+        model.pick = "output"
+
+        added, picked = asyncio.run(node.choose(buildState(), CHOICES))
+
+        assert len(added) == 2 * MAX_TOOL_ROUNDS + 1
+        assert (added[-1], picked) == (AIMessage(ANSWER), "output")
+        assert model.offered[-1] == (None, PLAIN)
+
+    def testAnAnswerInNoShapeIsRaised(self, builtModels):
+        node = reserveReply(NodeManager(), calculator=True)
+        [model] = builtModels
+        model.unshaped = True
+
+        with pytest.raises(ValueError, match="Not in the shape"):
+            asyncio.run(node.choose(buildState(), CHOICES))
+
+    def testARefusalAfterASumKeepsTheSum(self, builtModels):
+        node = reserveReply(NodeManager(), calculator=True)
+        [model] = builtModels
+        model.sums = ["1 + 1"]
+        sumOnce = model.nextSum
+
+        def nextSum() -> AIMessage | None:
+            """The sum, then a refusal of the pick after it."""
+            call = sumOnce()
+            model.refusal = "I'm sorry, I can't help with that."
+            return call
+
+        model.nextSum = nextSum
+
+        added, picked = asyncio.run(node.choose(buildState(), CHOICES))
+
+        assert [type(message) for message in added] == [
+            AIMessage,
+            ToolMessage,
+        ]
+        assert picked == HANDOFF_ID
+
+
+def badRequest(code: str) -> BadRequestError:
+    """A 400 from the provider, with `code`, as OpenAI's SDK raises it."""
+    response = httpx.Response(
+        400, request=httpx.Request("POST", "https://api.meta.ai/v1")
+    )
+    return BadRequestError(
+        "Error code: 400",
+        response=response,
+        body={"code": code, "message": "The response was filtered."},
+    )
+
+
+class TestContentFilter:
+    """A pick the provider's content filter blocks - as Meta's does to
+    harmless questions at times - goes on, as a true refusal does."""
+
+    def testABlockedPickGoesOnToTheFirstChoiceNotTheOutput(
+        self, builtModels, caplog
+    ):
+        node = reserveReply(NodeManager())
+        [model] = builtModels
+        model.error = badRequest("content_policy_violation")
+
+        with caplog.at_level(logging.WARNING):
+            added, picked = asyncio.run(node.choose(buildState(), CHOICES))
+
+        assert (added, picked) == ([], HANDOFF_ID)
+        assert "was refused an answer" in caplog.text
+
+    def testABlockedPickWithTheCalculatorGoesOnToo(self, builtModels):
+        node = reserveReply(NodeManager(), calculator=True)
+        [model] = builtModels
+        model.error = badRequest("content_policy_violation")
+
+        added, picked = asyncio.run(node.choose(buildState(), CHOICES))
+
+        assert (added, picked) == ([], HANDOFF_ID)
+
+    def testAnyOtherBadRequestIsRaised(self, builtModels):
+        node = reserveReply(NodeManager())
+        [model] = builtModels
+        model.error = badRequest("invalid_request")
+
+        with pytest.raises(BadRequestError):
+            asyncio.run(node.choose(buildState(), CHOICES))
+
+    def testABlockWithOnlyTheOutputToPickIsRaised(self, builtModels):
+        node = reserveReply(NodeManager())
+        [model] = builtModels
+        model.error = badRequest("content_policy_violation")
+
+        with pytest.raises(BadRequestError):
             asyncio.run(
                 node.choose(buildState(), {"output": "the end of the run."})
             )

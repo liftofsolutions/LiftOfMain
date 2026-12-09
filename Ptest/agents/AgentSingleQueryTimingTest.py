@@ -17,14 +17,14 @@ as its own process. The two agents, its FLOWS:
       input -> fastSupport -> history -> output
 
 The dummy account and project are written to Firestore, and
-`Ptest/docs/docs.rar` is indexed from its URL into a rag of the project.
+`Ptest/docs/newDoc.rar` is indexed from its URL into a rag of the project.
 Then, for each agent, in order:
 
 1. The template and its node types are written to Firestore by hand; the
    agent is configured through its endpoint, then given the rag.
 2. One warm-up query builds the agent; its time is printed apart.
 3. The question - AGENT_TIMING_QUESTION in the environment, or the first
-   of `question.json` - is asked once, in a new conversation, and timed
+   of `solvaneQuestion.json` - is asked once, in a new conversation, and timed
    from its request to its answer.
 4. What the server logged from the query's arrival on is printed, each
    line with the seconds since: each model call ends on an `httpx` line,

@@ -37,12 +37,13 @@ from agents.nodes.chatModelNode import (
     ChoosingNode,
     DeepSeekChatNode,
     GeminiChatNode,
+    MetaChatNode,
     OpenAIChatNode,
     XAIChatNode,
 )
 from agents.nodes.credential import Credential
 from agents.nodes.fastSupportNode import FastSupportNode
-from agents.nodes.guardNode import GuardNode
+from agents.nodes.guardNode import GuardNode, MetaGuardNode
 from agents.nodes.knowledgeGapNode import KnowledgeGapNode
 from agents.nodes.nodeBase import NodeBase
 from agents.nodes.specialNodes import (
@@ -67,9 +68,11 @@ NODE_CLASSES: dict[str, type[NodeBase]] = {
         GeminiChatNode,
         DeepSeekChatNode,
         XAIChatNode,
+        MetaChatNode,
         ChatHistoryNode,
         FastSupportNode,
         GuardNode,
+        MetaGuardNode,
         KnowledgeGapNode,
     )
 }
@@ -93,6 +96,8 @@ __all__ = [
     "GuardNode",
     "InputNode",
     "KnowledgeGapNode",
+    "MetaChatNode",
+    "MetaGuardNode",
     "NodeBase",
     "OpenAIChatNode",
     "OutputNode",

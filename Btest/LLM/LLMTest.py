@@ -2,9 +2,10 @@
 role x provider combination.
 
 Unlike the other Btests this one calls the providers for real, so it
-needs `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` and `GEMINI_API_KEY` in
-`test.env`. Only the cheapest model of each provider is used, crossed
-with every role in `systemPrompt.json`. Each response is logged whole:
+needs `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY` and
+`META_API_KEY` in `test.env`. Only the cheapest model of each provider
+is used, crossed with every role in `systemPrompt.json`. Each response
+is logged whole:
 
     uv run pytest Btest/LLM -q --log-cli-level=INFO
 """
@@ -24,6 +25,7 @@ MODELS = [
     ("openai", "gpt-5.4-nano"),
     ("deepseek", "deepseek-v4-flash"),
     ("google_genai", "gemini-3.1-flash-lite"),
+    ("meta", "muse-ember-1.0"),
 ]
 
 SUMMARIZER_SOURCE = (

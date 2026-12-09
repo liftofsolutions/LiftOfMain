@@ -124,7 +124,7 @@ own dummy account, project and records, removing them when done
 
 | Ptest | Drives |
 | --- | --- |
-| `documentProcessing/RagQualityTest.py` | Indexes `Ptest/docs/docs.rar`, asks every question in `question.json`; a model scores each answer's chunks 0-10 |
+| `documentProcessing/RagQualityTest.py` | Indexes `Ptest/docs/newDoc.rar`, asks every question in `solvaneQuestion.json`; a model scores each answer's chunks 0-10 |
 | `agents/AgentConversationTest.py` | A ten-question conversation with an agent on a rag |
 | `agents/AgentQualityTest.py` | A guarded agent's answers and declines, judged by a model |
 | `agents/AgentSingleQueryTimingTest.py` | One query, end to end, timed |

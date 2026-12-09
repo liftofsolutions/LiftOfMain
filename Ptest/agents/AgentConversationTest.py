@@ -23,10 +23,10 @@ summarised past 10000 tokens. Every model is MODEL.
 
 In order:
 
-1. Index `Ptest/docs/docs.rar` into a rag of the dummy project, and wait
+1. Index `Ptest/docs/newDoc.rar` into a rag of the dummy project, and wait
    until Pinecone finds its chunks.
 2. Write the agent's records, the template naming that rag.
-3. Ask QUESTION_IDS of `question.json`, one at a time, in one
+3. Ask QUESTION_IDS of `solvaneQuestion.json`, one at a time, in one
    conversation, each once the last is answered. Each answer must come
    back in the conversation, and support must have searched the rag for
    it: the server logs every search of the rag, and the log is read.
@@ -93,16 +93,16 @@ MODEL = "gpt-6-luna"
 REASONING = "none"
 # The questions asked, in this order, in one conversation.
 QUESTION_IDS = [
-    "product1.1.1",
-    "product1.1.2",
-    "product1.2.2",
-    "product2.1.2",
-    "product4.1.2",
-    "warranty.1.1",
-    "warranty.1.2",
-    "warranty.2.1",
-    "generalPolicy.1.1",
-    "generalPolicy.1.2",
+    "hub.1.1",
+    "hub.1.4",
+    "hub.2.1",
+    "thermis.1.1",
+    "guardian.1.1",
+    "policies.1.1",
+    "policies.1.2",
+    "policies.1.6",
+    "policies.2.1",
+    "policies.2.4",
 ]
 # An agent's answer waits on several models in turn, and on searches.
 QUERY_SECONDS = 300
@@ -115,21 +115,23 @@ NODE_TYPES = "node_types"
 AGENT_MEMORY = "agent_memory"
 SUMMARISE_AFTER_TOKENS = 10_000
 
-# The guard is told what Aether sells, and which choice support is - its
+# The guard is told what Solvane sells, and which choice support is - its
 # choices are node ids - or it turns most of the questions away.
 GUARD_PROMPT = (
-    "You guard Aether Dynamics' customer support, and never answer a "
-    "question yourself. Aether makes phones and tablets - the Pulse, Flow, "
-    "Horizon and Terra lines - and their accessories, and sells them with "
-    "its own warranty, return and privacy policies. Any question about "
-    "these - a spec, a price, the box, a warranty, a return, a policy, an "
-    "order - goes on to support: pick the choice described as support, "
-    "your message one line saying what is asked. Only for a message with "
-    "nothing to do with Aether, pick output, and politely say you can "
-    "only help with Aether."
+    "You guard Solvane's customer support, and never answer a question "
+    "yourself. Solvane makes smart home products - the Hub H2, the "
+    "Aerolume AP-700 air purifier, the Thermis T3 thermostat, the Voltara "
+    "VB-10 home battery, Lumina lighting, the Guardian Cam G4 camera and "
+    "the Hydra WF-5 water filter - and sells them with its own warranty, "
+    "Care+, return and privacy policies. Any question about these - a "
+    "spec, a price, a kit, a warranty, a return, a policy, an order, an "
+    "installer, a service centre - goes on to support: pick the choice "
+    "described as support, your message one line saying what is asked. "
+    "Only for a message with nothing to do with Solvane, pick output, and "
+    "politely say you can only help with Solvane."
 )
 SUPPORT_PROMPT = (
-    "You are Aether Dynamics' customer support. Always search the "
+    "You are Solvane's customer support. Always search the "
     "knowledge base before you answer, as often as the question needs, "
     "and answer only from what it holds: every figure and name exactly "
     "as it is there. If it does not hold the answer, say so."

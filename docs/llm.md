@@ -48,6 +48,16 @@ Provider keys are LangChain's `model_provider` names: `openai`, `deepseek`,
 `google_genai`, `xai`. Settings go unchanged into `init_chat_model`, so they
 keep LangChain's parameter names (`max_tokens`).
 
+`meta` is the one provider LangChain has no integration for. Its model's
+entry names how it is reached: `model_provider` `"openai"`, as Meta's Model
+API is OpenAI's, at its `base_url`, `https://api.meta.ai/v1`, with
+`META_API_KEY`. A model with its own `base_url` and no key is a
+`ValueError`, never a call with another provider's key. Its model,
+`muse-ember-1.0`, always reasons: its
+`reasoning_effort` is `"low"` in `configLLM.json`, as Meta's own default
+is `"max"`, and it does not take `"none"`. Meta's API takes `tool_choice`
+`"auto"` only.
+
 ## systemPrompt.json
 
 ```json
@@ -107,4 +117,5 @@ call whose provider reports no usage logs nothing.
 Read through `config.getServerConfig().llmApiKeys` - the real environment
 first, then `server.env` / `test.env` (per `RAG_ENV`) - and passed to the
 provider as `api_key`:
-`OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`.
+`OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`,
+`META_API_KEY`.

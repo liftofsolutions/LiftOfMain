@@ -21,14 +21,23 @@ the search takes no time of its own:
 
 Its config is an `openai_chat` node's - `model`, `system_prompt`,
 `reasoning_effort` - with `rag_search`, so the agent hands it its rag; a
-guard with no rag is refused as it is configured.
+guard with no rag is refused as it is configured. With `calculator`, it
+works out a sum in its own reply - a guard answering a price, say - with
+the calculator, as it picks; see `ChatModelNode.choose`.
+
+`openai_guard` runs on OpenAI; `meta_guard`, the same guard, on Meta's
+Muse.
 """
 
 import asyncio
 
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
-from agents.nodes.chatModelNode import RAG_TOOL_NAME, OpenAIChatNode
+from agents.nodes.chatModelNode import (
+    RAG_TOOL_NAME,
+    MetaChatNode,
+    OpenAIChatNode,
+)
 from agents.nodes.credential import Credential
 from agents.nodes.specialNodes import OUTPUT_NODE_ID
 
@@ -84,3 +93,11 @@ class GuardNode(OpenAIChatNode):
             ToolMessage(found, tool_call_id=GUARD_SEARCH_ID),
         ]
         return [*searched, *replied], nextNodeId
+
+
+class MetaGuardNode(GuardNode):
+    """A guard on Meta's Model API: a Muse model checks the message."""
+
+    handler = "meta_guard"
+    provider = MetaChatNode.provider
+    takesNoToolChoice = MetaChatNode.takesNoToolChoice
