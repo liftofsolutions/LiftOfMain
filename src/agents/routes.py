@@ -1,12 +1,14 @@
 """Route declarations for the agent endpoints.
 
-An agent is configured by a member of its project, so those endpoints
-are scoped to an account and a project, as the rag endpoints are:
+An agent's record is made by the platform. It is configured by a member
+of its project, so those endpoints are scoped to an account and a
+project, as the rag endpoints are:
 
-    POST /agents/{accountUuid}/{projectId}                 make an agent
-        of a template: its name, description, metadata, and the
-        credentials its nodes are formed with, by node id
     POST /agents/{accountUuid}/{projectId}/{agentId}/rag   give it a rag
+    POST /agents/{accountUuid}/{projectId}/{agentId}/objectiveContext
+        its objectives besides answering - secondary, market research:
+        a helper context built for each from its rag, which its chat
+        models then read, handed back
 
 An agent is for public use, so it is asked under its project, with no
 account:
@@ -41,10 +43,10 @@ from pydantic import ValidationError
 
 from agents import service
 from agents.model import (
-    ConfigureAgentRequest,
-    ConfigureAgentResponse,
     ConfigureRagRequest,
     ConfigureRagResponse,
+    ObjectiveContextRequest,
+    ObjectiveContextResponse,
     ProviderEventResponse,
     QueryAgentRequest,
     QueryAgentResponse,
@@ -135,8 +137,6 @@ def logResponse(
     return response
 
 
-# Declared before `configureAgent`: its `/{accountUuid}/{projectId}`
-# would take `/{agentId}/warmup` too, as routes match in order.
 @router.post(
     "/{agentId}/warmup",
     response_model=WarmUpAgentResponse,
@@ -161,55 +161,6 @@ async def warmUpAgent(request: Request, agentId: str) -> dict | JSONResponse:
             errorResponse(STATUS_INTERNAL_ERROR, INTERNAL_ERROR_DETAIL),
         )
     return logResponse(request, toResponse(warmed))
-
-
-@router.post(
-    "/{accountUuid}/{projectId}",
-    response_model=ConfigureAgentResponse,
-    summary="Configure an agent",
-)
-async def configureAgent(
-    request: Request,
-    accountUuid: str,
-    projectId: str,
-    agentConfig: ConfigureAgentRequest,
-) -> dict | JSONResponse:
-    """Make an agent of an account's project, running a template, its
-    nodes formed with the credentials named."""
-    logRequest(
-        request,
-        {
-            "accountUuid": accountUuid,
-            "projectId": projectId,
-            **agentConfig.model_dump(mode="json"),
-        },
-    )
-    try:
-        configured = await service.configureAgent(
-            accountUuid,
-            projectId,
-            agentConfig.name,
-            str(agentConfig.templateId),
-            agentConfig.description,
-            {
-                node.nodeId: str(node.credentialId)
-                for node in agentConfig.nodes
-            },
-            metadata=(
-                None
-                if agentConfig.metadata is None
-                else agentConfig.metadata.model_dump(exclude_none=True)
-            ),
-        )
-    except Exception:
-        LOGGER.exception(
-            "Configuring an agent of project %s failed.", projectId
-        )
-        return logResponse(
-            request,
-            errorResponse(STATUS_INTERNAL_ERROR, INTERNAL_ERROR_DETAIL),
-        )
-    return logResponse(request, toResponse(configured))
 
 
 @router.post(
@@ -246,6 +197,54 @@ async def configureRag(
             errorResponse(STATUS_INTERNAL_ERROR, INTERNAL_ERROR_DETAIL),
         )
     return logResponse(request, toResponse(configured))
+
+
+@router.post(
+    "/{accountUuid}/{projectId}/{agentId}/objectiveContext",
+    response_model=ObjectiveContextResponse,
+    summary="Build an agent's objective context",
+    description=(
+        "For each objective given - secondary, market research - a chat "
+        "model searches the agent's rag and writes a helper context, 500 "
+        "tokens at most: saved for the agent's chat models to read as "
+        "they answer, in place of any it had, and handed back. The agent "
+        "needs its rag first."
+    ),
+)
+async def buildObjectiveContext(
+    request: Request,
+    accountUuid: str,
+    projectId: str,
+    agentId: str,
+    objectives: ObjectiveContextRequest,
+) -> dict | JSONResponse:
+    """Build, save and hand back the helper context of each objective of
+    an agent of an account's project, from its rag."""
+    logRequest(
+        request,
+        {
+            "accountUuid": accountUuid,
+            "projectId": projectId,
+            "agentId": agentId,
+            **objectives.model_dump(),
+        },
+    )
+    try:
+        built = await service.buildObjectiveContext(
+            accountUuid,
+            projectId,
+            agentId,
+            objectives.model_dump(exclude_none=True),
+        )
+    except Exception:
+        LOGGER.exception(
+            "Building the objective context of agent %s failed.", agentId
+        )
+        return logResponse(
+            request,
+            errorResponse(STATUS_INTERNAL_ERROR, INTERNAL_ERROR_DETAIL),
+        )
+    return logResponse(request, toResponse(built))
 
 
 @router.post(

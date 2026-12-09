@@ -23,7 +23,8 @@ Its config is an `openai_chat` node's - `model`, `system_prompt`,
 `reasoning_effort` - with `rag_search`, so the agent hands it its rag; a
 guard with no rag is refused as it is configured. With `calculator`, it
 works out a sum in its own reply - a guard answering a price, say - with
-the calculator, as it picks; see `ChatModelNode.choose`.
+the calculator, as it picks; see `ChatModelNode.choose`. It is not told
+the agent's objectives besides answering: support serves them.
 
 `openai_guard` runs on OpenAI; `meta_guard`, the same guard, on Meta's
 Muse.
@@ -52,6 +53,7 @@ class GuardNode(OpenAIChatNode):
     handler = "openai_guard"
     description = "Checks the message, and searches the rag for it."
     searchesWhilePicking = True
+    servesObjectives = False
 
     def configure(
         self,

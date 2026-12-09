@@ -19,7 +19,7 @@ MongoDB-style documents; works on Firestore today.
 |---|---|---|
 | `node_types` | Platform, or one project | Reusable node templates: category, handler, default config |
 | `agent_templates` | Platform, or one project | An agent's structure: embedded `nodes[]`, `edges[]` and `triggers[]` |
-| `agents` | One project | The running agent: which template, name, status, optional descriptive `metadata`; `rag_enabled`, with the `rag_id` of its knowledge base |
+| `agents` | One project | The running agent: which template, name, status, optional descriptive `metadata`; `rag_enabled`, with the `rag_id` of its knowledge base; `objective_context`, a helper context for each objective besides answering |
 | `credentials` | One project | Keys and account details a node uses; secrets encrypted |
 | `agent_memory` | One agent | A conversation's chat history: whatever the agent's nodes keep of it, as a plain object |
 | `agents/{agentId}/conversations` | One agent | Per conversation, what the business's information lacked to answer it: its `knowledge_gaps` |
@@ -171,24 +171,23 @@ asks this of a built agent with `isTriggerAvailable(triggerId)`.
 The backend builds an agent's graph once, on its first query: it reserves the nodes the edges name, configured
 with their merged config, compiles them into a LangGraph graph, and keeps it for the next queries.
 
-**Configure.** A member of a project makes an agent of it - `POST /agents/{accountUuid}/{projectId}` with
-`{"name", "templateId"}` - running one of the project's templates, or a premade platform template, which is
-copied into the project first; the agent is `active`, `created_by` the account. The body may also give the
-agent a `description`, and `nodes`, the credentials its nodes are formed with:
-`[{"nodeId": "<a node of the template>", "credentialId": "<a credential of the project>"}]`, each node once.
-It may also include a `metadata` object with `persona`, `businessName`, `serviceTone`, `primaryObjective`,
-`secondaryObjective`, and `marketResearchObjective`, stored on the agent and returned. A chat model's
+**Configure.** The platform makes an agent's record, running one of the project's templates - no route of
+the backend makes one. Its `metadata` may hold `persona`, `businessName`, `serviceTone`, `primaryObjective`,
+`secondaryObjective`, and `marketResearchObjective`. A chat model's
 `system_prompt` is a base prompt: it names them in double braces - `{{persona}}`, `{{businessName}}` - with
 the agent's `{{name}}` and `{{description}}`, and as the agent is built each is replaced, by a regex, with the
 agent's own; one the agent has no text for is left empty, and logged. So one template's prompt is each of its
-agents' own.
-With any, the agent runs a copy of the template of its own, those nodes holding their `credential_id` (rule 2),
-so the template it was made from, and its other agents, are left as they were. The answer lists the nodes of the
-template the agent runs, each with its credential, if any. `POST
+agents' own. An agent whose nodes hold their own credentials runs a copy of the template of its own, those
+nodes holding their `credential_id` (rule 2), so the template, and its other agents, are left as they were. `POST
 /agents/{accountUuid}/{projectId}/{agentId}/rag` with `{"ragId"}` sets the agent's own `rag_enabled` and
 `rag_id` to a ready rag of the project (rule 7), and drops the agent if it is kept - destroyed with its nodes - so it is built afresh on
-its next query; other agents of its template keep their own rags. Both write Firestore, then the cache; another
-process sees the change once its own cache drops the records.
+its next query; other agents of its template keep their own rags. `POST
+/agents/{accountUuid}/{projectId}/{agentId}/objectiveContext` with `{"secondaryObjective",
+"marketResearchObjective"}` - either or both - has a chat model search the agent's rag for each and write a
+helper context of 500 tokens at most, saved as the agent's `objective_context` in place of what it had, and
+drops the agent if it is kept; its chat models, not its guard or knowledge gap node, then read them after their
+prompt. Both write Firestore, then the cache; another process sees the change once its own cache drops the
+records.
 
 **Query.** Anyone may ask an agent: `POST /agents/{projectId}/{agentId}/query` with `{"message": "..."}`. The
 agent must belong to `projectId`, be `active` and not deleted, and its template must build; nothing else is

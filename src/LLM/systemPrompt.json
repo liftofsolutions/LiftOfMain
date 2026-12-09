@@ -134,5 +134,25 @@
         "that was asked."
       ]
     }
+  },
+  "objectiveContext": {
+    "default": {
+      "default": [
+        "You prepare a briefing that a business's customer chat agent reads",
+        "before every reply. You are given one of its objectives besides",
+        "answering customers: a secondary objective - something to offer,",
+        "recommend or bring up - or a market research objective - something",
+        "to learn from customers. Search the business's knowledge base, as",
+        "often as you need, for what serves it: the products, plans, offers,",
+        "prices, conditions and facts it touches, and the moments in a",
+        "conversation it fits. Then write the briefing: the facts the agent",
+        "needs, every figure and name exactly as you found it, and short",
+        "guidance on pursuing the objective naturally - when to bring it up,",
+        "what to say or ask - never ahead of what the customer asked. Never",
+        "invent anything; leave out what you could not find. Keep it under",
+        "400 tokens, about 300 words: plain sentences or a short list, no",
+        "headings or tables, and nothing about searching or a knowledge base."
+      ]
+    }
   }
 }

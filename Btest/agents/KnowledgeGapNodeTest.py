@@ -2,12 +2,12 @@
 information lacked to answer a turn - and the agent saving what it finds.
 
 1. The node: its model reads its prompt - the `knowledgeGap` role's, or
-   the config's, a base prompt the agent's details fill in - then the
-   turn: its last five turns before it, the customer's message and the
-   answer given, never what the rag's searches found. Each gap comes
-   back as its `question` and
-   `what_to_add`; none, when the information held all that was asked; a
-   check that fails is logged, and has none.
+   the config's, a base prompt the agent's details fill in, never the
+   agent's objectives besides answering - then the turn: its last five
+   turns before it, the customer's message and the answer given, never
+   what the rag's searches found. Each gap comes back as its `question`
+   and `what_to_add`; none, when the information held all that was
+   asked; a check that fails is logged, and has none.
 2. The agent: the reply goes out before the gaps are looked for. They
    are saved under the agent, in the conversation's document -
    `agents/{agentId}/conversations/{convoId}` - each run's merged in
@@ -280,6 +280,19 @@ class TestKnowledgeGapNode:
             "- About it: Answers customers about our smart home products.\n"
             "- Its agent's main goal: help customers with their devices"
         )
+
+    def testItIsNotToldTheAgentsObjectives(self, gapModels):
+        objectiveContext = {
+            "secondaryObjective": {
+                "objective": "Offer Care+ with every device.",
+                "context": "Care+ is USD 49 a year.",
+            }
+        }
+
+        node = reserveGapNode(objective_context=objectiveContext)
+
+        defaultPrompt = getSystemPrompt("knowledgeGap", "openai", "gpt-5.5")
+        assert node.systemPrompt == defaultPrompt
 
     def testEachGapIsItsQuestionAndWhatToAdd(self, gapModels):
         node = reserveGapNode()

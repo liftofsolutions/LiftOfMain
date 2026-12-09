@@ -6,87 +6,48 @@ from uuid import UUID
 from pydantic import BaseModel, Field, model_validator
 
 
-class AgentNodeRequest(BaseModel):
-    """A node of the template, and the credential it is formed with."""
+class ObjectiveContextRequest(BaseModel):
+    """The agent's objectives besides answering: a helper context is built
+    for each one given, from its rag."""
 
-    nodeId: str = Field(
-        min_length=1, description="The id of a node of the template."
-    )
-    credentialId: UUID = Field(
-        description="A credential of the project, for that node."
-    )
-
-
-class AgentMetadata(BaseModel):
-    """Who the agent is, and what it is after: each a text its chat
-    models' base prompts may name in double braces, `{{persona}}`,
-    filled in with it as the agent is built."""
-
-    persona: str | None = None
-    businessName: str | None = None
-    serviceTone: str | None = None
-    primaryObjective: str | None = None
-    secondaryObjective: str | None = None
-    marketResearchObjective: str | None = None
-
-
-class ConfigureAgentRequest(BaseModel):
-    """The new agent's details, the template it runs, and its credentials."""
-
-    name: str = Field(min_length=1, max_length=120)
-    description: str | None = Field(
-        default=None, max_length=500, description="What the agent is for."
-    )
-    metadata: AgentMetadata | None = Field(
+    secondaryObjective: str | None = Field(
         default=None,
+        min_length=1,
         description=(
-            "Who the agent is: its chat models' prompts name these "
-            "as {{persona}}, {{businessName}} and so on."
+            "What else the agent is after as it answers: something to "
+            "offer, recommend or bring up."
         ),
     )
-    templateId: UUID = Field(
-        description=(
-            "A template of the project, or a premade platform template, "
-            "which is copied into the project."
-        )
-    )
-    nodes: list[AgentNodeRequest] = Field(
-        default_factory=list,
-        description=(
-            "The template's nodes that take a credential, each once. "
-            "With any, the agent runs its own copy of the template."
-        ),
+    marketResearchObjective: str | None = Field(
+        default=None,
+        min_length=1,
+        description="What the agent learns from customers as it answers.",
     )
 
     @model_validator(mode="after")
-    def checkEachNodeIsNamedOnce(self) -> "ConfigureAgentRequest":
-        """Refuse a node given two credentials."""
-        nodeIds = [node.nodeId for node in self.nodes]
-        if len(nodeIds) != len(set(nodeIds)):
-            raise ValueError("nodes names a node more than once.")
+    def checkAnObjectiveIsGiven(self) -> "ObjectiveContextRequest":
+        """Refuse a request with no objective."""
+        if not (self.secondaryObjective or self.marketResearchObjective):
+            raise ValueError(
+                "Give secondaryObjective, marketResearchObjective or both."
+            )
         return self
 
 
-class AgentNodeResponse(BaseModel):
-    """A node of the agent's template, and its credential, if any."""
+class ObjectiveContext(BaseModel):
+    """An objective, and the helper context built for it."""
 
-    nodeId: str
-    name: str
-    credentialId: str | None
+    objective: str
+    context: str
 
 
-class ConfigureAgentResponse(BaseModel):
-    """The agent made: its id, the template it runs, and that template's
-    nodes."""
+class ObjectiveContextResponse(BaseModel):
+    """The agent, and each objective it was given, with its helper
+    context: what its chat models now read to serve it."""
 
     agentId: str
-    projectId: str
-    templateId: str
-    name: str
-    description: str | None
-    metadata: AgentMetadata | None = None
-    status: str
-    nodes: list[AgentNodeResponse]
+    secondaryObjective: ObjectiveContext | None = None
+    marketResearchObjective: ObjectiveContext | None = None
 
 
 class ConfigureRagRequest(BaseModel):

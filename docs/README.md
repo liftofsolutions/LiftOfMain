@@ -44,7 +44,8 @@ And the shared logic under them, with no routes:
   **`DbAdapters/memoryDb`**, a per-process in-memory cache in front of
   them.
 - **`LLM`** - one chat model per role (reviewer, chunker, summarizer,
-  ragResponseEvaluator, chatAgent, topicDetector), with its provider,
+  ragResponseEvaluator, chatAgent, knowledgeGap, objectiveContext,
+  topicDetector), with its provider,
   model, settings and system prompt, and a log of the tokens each call
   uses.
 - **`config`** - the server's settings, read from `server.env` or

@@ -1,31 +1,33 @@
 """Agents: configured by a member of their project, and asked by anyone.
 
-    await configureAgent(
-        accountUuid, projectId, "Acme support", templateId,
-        "Answers customers.", {nodeId: credentialId},
-    )
     await configureRag(accountUuid, projectId, agentId, ragId)
+    await buildObjectiveContext(
+        accountUuid, projectId, agentId,
+        {"secondaryObjective": "Offer Care+ with every device."},
+    )
     await queryAgent(projectId, agentId, "Do you deliver to Pune?")
     await warmUpAgent(agentId)    # {"agentId": ..., "status": "creating"}
 
-Configuring is for a member of the project, as `checkAccess` checks it
-for the rag endpoints: the account must exist, the project must be
-valid, and the account must be a member of it.
+An agent's record is made by the platform, not here. Configuring it is
+for a member of its project, as `checkAccess` checks it for the rag
+endpoints: the account must exist, the project must be valid, and the
+account must be a member of it.
 
-* `configureAgent` makes a new agent of the project, active, running a
-  template: one of the project's own, or a premade platform template,
-  which is copied into the project first, as `db/agent-schema` says. A
-  template of another project is not found; an inactive one is refused.
-  It may name credentials of the project for nodes of the template, by
-  node id: the agent then runs a copy of the template of its own, those
-  nodes holding their `credential_id`, so the template it was made from,
-  and its other agents, are left as they were. A node the template does
-  not have, or a credential the project does not, is not found.
 * `configureRag` gives an agent its knowledge base: a rag of the
   project, ready, in the agent's own record - `rag_enabled`, `rag_id` -
   so other agents of its template keep theirs. The agent, if kept in
   this process, is dropped, to be destroyed, so it is built afresh on
   its next query, its nodes with `rag_search` searching that rag.
+* `buildObjectiveContext` builds a helper context for each objective
+  besides answering the agent is given, of OBJECTIVE_KINDS: a secondary
+  one, a market research one. For each, at once, a chat model node of
+  CONTEXT_NODE searches the agent's rag as often as it needs, and writes
+  what serves the objective - the facts and figures it touches, and when
+  and how to pursue it - in CONTEXT_CONFIG's `max_tokens` at most. They
+  are saved in the agent's record, in OBJECTIVE_CONTEXT, in place of any
+  it had, and handed back; the agent, if kept, is dropped, so it is
+  built afresh, its chat models told of them after their prompts. An
+  agent with no rag has nothing to build them from: a conflict.
 
 Records are read from Firestore itself, not the cache, as they are about
 to be changed, and saved to both: see `agentStore`.
@@ -56,8 +58,10 @@ kind}`, logged, with `errorKind` one of the `ERROR_*` constants for the
 route to turn into a status code.
 """
 
-import copy
+import asyncio
 import logging
+
+from langchain_core.messages import HumanMessage
 
 from agents import agentStore
 from agents.agent import (
@@ -67,10 +71,13 @@ from agents.agent import (
 )
 from agents import providerEvents
 from agents.agentManager import getAgentManager
-from agents.agentStore import AGENT_TEMPLATES, AGENTS, CREDENTIALS
+from agents.agentStore import AGENTS
+from agents.nodes import OpenAIChatNode
+from agents.nodes.promptTemplate import OBJECTIVE_CONTEXT, OBJECTIVE_KINDS
 from documentProcessing import service as ragService
 from documentProcessing import utilities
 from documentProcessing.ragStrategy import RAG_STATUS_READY
+from LLM.agentChatModel import getSystemPrompt
 
 LOGGER = logging.getLogger(__name__)
 
@@ -80,6 +87,18 @@ ERROR_NOT_FOUND = ragService.ERROR_NOT_FOUND
 ERROR_FORBIDDEN = ragService.ERROR_FORBIDDEN
 ERROR_CONFLICT = "conflict"
 
+# The chat model node that builds an objective's helper context from the
+# agent's rag, its prompt CONTEXT_ROLE's in `systemPrompt.json`, and its
+# config: a gpt-6 model calls tools only at reasoning "none"; a context
+# is 500 tokens at most, so two stay within 1,000.
+CONTEXT_NODE = OpenAIChatNode
+CONTEXT_ROLE = "objectiveContext"
+CONTEXT_CONFIG = {
+    "model": "gpt-6-luna",
+    "reasoning_effort": "none",
+    "max_tokens": 500,
+}
+
 
 def errorResult(errorKind: str, message: str) -> dict:
     """An error to hand back to the route, logged first."""
@@ -87,118 +106,17 @@ def errorResult(errorKind: str, message: str) -> dict:
     return {"error": message, "errorKind": errorKind}
 
 
-async def missingNodeCredential(
-    projectId: str, template: dict, nodeCredentials: dict[str, str]
-) -> str | None:
-    """What `nodeCredentials` - credential ids by node id - names that is
-    not there: a node `template` does not have, or a credential that is
-    not `projectId`'s; None if nothing."""
-    nodeIds = {node["id"] for node in template.get("nodes", [])}
-    for nodeId, credentialId in nodeCredentials.items():
-        if nodeId not in nodeIds:
-            return f"Template {template['_id']!r} has no node {nodeId!r}."
-        credential = await agentStore.fetchStored(CREDENTIALS, credentialId)
-        if (
-            credential is None
-            or credential.get("project_id") != projectId
-            or credential.get("deleted_at") is not None
-        ):
-            return (
-                f"Project {projectId!r} has no credential {credentialId!r}."
-            )
-    return None
-
-
-async def configureAgent(
-    accountUuid: str,
-    projectId: str,
-    name: str,
-    templateId: str,
-    description: str | None = None,
-    nodeCredentials: dict[str, str] | None = None,
-    metadata: dict | None = None,
-) -> dict:
-    """A new agent of `projectId`, named `name`, running the template
-    `templateId`, made by `accountUuid`, a member of the project; with
-    its `description` and metadata, and `nodeCredentials` - credential
-    ids by node id - the credentials its nodes are formed with.
-
-    A premade platform template is copied into the project, under a new
-    id, and the agent runs the copy; so is a template whose nodes are
-    given credentials, the copy's nodes holding them. The copy and the
-    agent are saved together, so neither is saved without the other.
-    """
-    nodeCredentials = nodeCredentials or {}
-    denied = await ragService.checkAccess(accountUuid, projectId)
-    if denied is not None:
-        return denied
-    template = await agentStore.fetchStored(AGENT_TEMPLATES, templateId)
-    if template is None or template.get("project_id") not in (
-        None,
-        projectId,
+async def fetchProjectAgent(projectId: str, agentId: str) -> dict | None:
+    """The record of the agent `agentId` of `projectId`, from Firestore
+    itself; None if the project has no such agent, or it was deleted."""
+    agent = await agentStore.fetchStored(AGENTS, agentId)
+    if (
+        agent is None
+        or agent.get("project_id") != projectId
+        or agent.get("deleted_at") is not None
     ):
-        return errorResult(
-            ERROR_NOT_FOUND,
-            f"Project {projectId!r} has no template {templateId!r}.",
-        )
-    if not template.get("is_active"):
-        return errorResult(
-            ERROR_CONFLICT, f"Template {templateId!r} is inactive."
-        )
-
-    missing = await missingNodeCredential(
-        projectId, template, nodeCredentials
-    )
-    if missing is not None:
-        return errorResult(ERROR_NOT_FOUND, missing)
-
-    now = ragService.utcNow()
-    records = []
-    if template.get("project_id") is None or nodeCredentials:
-        templateId = await ragService.generateUniqueId(AGENT_TEMPLATES)
-        template = {
-            **copy.deepcopy(template),
-            "_id": templateId,
-            "project_id": projectId,
-            "created_at": now,
-            "updated_at": now,
-        }
-        for node in template.get("nodes", []):
-            if node["id"] in nodeCredentials:
-                node["credential_id"] = nodeCredentials[node["id"]]
-        records.append((AGENT_TEMPLATES, template))
-    agent = {
-        "_id": await ragService.generateUniqueId(AGENTS),
-        "project_id": projectId,
-        "template_id": templateId,
-        "name": name,
-        **({} if description is None else {"description": description}),
-        **({} if metadata is None else {"metadata": metadata}),
-        "status": AGENT_STATUS_ACTIVE,
-        "created_by": accountUuid,
-        "created_at": now,
-        "updated_at": now,
-    }
-    records.append((AGENTS, agent))
-    await agentStore.saveRecords(records)
-    LOGGER.info("Configured agent %s of template %s.", agent, templateId)
-    return {
-        "agentId": agent["_id"],
-        "projectId": projectId,
-        "templateId": templateId,
-        "name": name,
-        "description": description,
-        **({} if metadata is None else {"metadata": metadata}),
-        "status": AGENT_STATUS_ACTIVE,
-        "nodes": [
-            {
-                "nodeId": node["id"],
-                "name": node["name"],
-                "credentialId": node.get("credential_id"),
-            }
-            for node in template.get("nodes", [])
-        ],
-    }
+        return None
+    return agent
 
 
 async def configureRag(
@@ -210,12 +128,8 @@ async def configureRag(
     denied = await ragService.checkAccess(accountUuid, projectId)
     if denied is not None:
         return denied
-    agent = await agentStore.fetchStored(AGENTS, agentId)
-    if (
-        agent is None
-        or agent.get("project_id") != projectId
-        or agent.get("deleted_at") is not None
-    ):
+    agent = await fetchProjectAgent(projectId, agentId)
+    if agent is None:
         return errorResult(
             ERROR_NOT_FOUND, f"Project {projectId!r} has no agent {agentId!r}."
         )
@@ -247,6 +161,87 @@ async def configureRag(
         "kept, and is dropped" if wasKept else "not kept",
     )
     return {"agentId": agentId, "ragId": ragId}
+
+
+async def buildObjectiveContext(
+    accountUuid: str,
+    projectId: str,
+    agentId: str,
+    objectives: dict[str, str],
+) -> dict:
+    """The helper context of each of `objectives` - its text, by its kind
+    of OBJECTIVE_KINDS - of the agent `agentId`, built from its rag, for
+    `accountUuid`, a member of `projectId`: saved in the agent's record,
+    in place of any it had, and handed back. The agent, if kept, is
+    dropped, to be built afresh, its chat models told of them."""
+    denied = await ragService.checkAccess(accountUuid, projectId)
+    if denied is not None:
+        return denied
+    agent = await fetchProjectAgent(projectId, agentId)
+    if agent is None:
+        return errorResult(
+            ERROR_NOT_FOUND, f"Project {projectId!r} has no agent {agentId!r}."
+        )
+    if not (agent.get("rag_enabled") and agent.get("rag_id")):
+        return errorResult(
+            ERROR_CONFLICT,
+            f"Agent {agentId!r} has no rag to build its objective context "
+            "from; give it one first.",
+        )
+    contexts = await asyncio.gather(
+        *(
+            contextOf(projectId, agent, kind, objective)
+            for kind, objective in objectives.items()
+        )
+    )
+    objectiveContext = {
+        kind: {"objective": objective, "context": context}
+        for (kind, objective), context in zip(
+            objectives.items(), contexts, strict=True
+        )
+    }
+    agent = {
+        **agent,
+        OBJECTIVE_CONTEXT: objectiveContext,
+        "updated_at": ragService.utcNow(),
+    }
+    await agentStore.saveRecords([(AGENTS, agent)])
+    wasKept = getAgentManager().dropAgent(agentId)
+    LOGGER.info(
+        "Built the objective context of agent %s; it was %s: %s",
+        agentId,
+        "kept, and is dropped" if wasKept else "not kept",
+        objectiveContext,
+    )
+    return {"agentId": agentId, **objectiveContext}
+
+
+async def contextOf(
+    projectId: str, agent: dict, kind: str, objective: str
+) -> str:
+    """The helper context of `objective`, of `kind`, for `agent`: what a
+    chat model node of CONTEXT_NODE writes, searching the agent's rag as
+    it needs - reserved for it alone, and released once it has answered.
+    """
+    nodeManager = getAgentManager().nodeManager
+    node = nodeManager.reserveNode(
+        CONTEXT_NODE.handler,
+        nodeId=f"{agent['_id']}:{kind}",
+        name=kind,
+        config={
+            **CONTEXT_CONFIG,
+            "system_prompt": getSystemPrompt(
+                CONTEXT_ROLE, CONTEXT_NODE.provider, CONTEXT_CONFIG["model"]
+            ),
+            "rag": {"project_id": projectId, "rag_id": agent["rag_id"]},
+        },
+    )
+    asked = HumanMessage(f"{OBJECTIVE_KINDS[kind]}: {objective}")
+    try:
+        answered = await node({"messages": [asked]})
+    finally:
+        nodeManager.releaseNode(node)
+    return answered["answer"].strip()
 
 
 async def queryAgent(

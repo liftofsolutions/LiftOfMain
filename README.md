@@ -120,14 +120,15 @@ created -> submitted -> running -> done | failed
 
 ### Agents
 
-An agent is configured by a member of its project, under the account
-and the project, as a rag is; it is asked by anyone, with no account,
+An agent's record is made by the platform, in Firestore. It is
+configured by a member of its project, under the account and the
+project, as a rag is; it is asked by anyone, with no account,
 only the project it belongs to.
 
 | Method | Path                                                | Does                             |
 | ------ | --------------------------------------------------- | -------------------------------- |
-| `POST` | `/agents/{accountUuid}/{projectId}`                 | Make an agent, running a template |
 | `POST` | `/agents/{accountUuid}/{projectId}/{agentId}/rag`   | Give the agent's template a rag  |
+| `POST` | `/agents/{accountUuid}/{projectId}/{agentId}/objectiveContext` | Build a helper context for its secondary and market research objectives |
 | `POST` | `/agents/{projectId}/{agentId}/query`               | The agent's answer to a message  |
 | `POST` | `/agents/{projectId}/{agentId}/query?channel=whatsapp` | A WhatsApp event: taken at once, answered on WhatsApp |
 | `POST` | `/agents/{projectId}/{agentId}/query?channel=line` | A LINE event: taken at once, answered on LINE |
@@ -137,32 +138,32 @@ An agent's query URL is its webhook too: with `channel`, the agent's io
 node of that provider - the node an enabled trigger points to - handles
 the call. An agent with none is `404 Page not found.`
 
+Giving an agent a rag, `{"ragId": "3700255f-..."}`, takes a ready rag
+of the project, for that agent alone: its nodes with `rag_search`
+search it, from its next query, and other agents of its template keep
+their own.
+
+Its objectives besides answering get a helper context:
+
 ```json
 {
-  "name": "Acme support",
-  "templateId": "8f32ea63-...",
-  "description": "Answers Acme's delivery questions.",
-  "metadata": {
-    "persona": "Alex, a customer support representative",
-    "businessName": "Acme",
-    "serviceTone": "Polite and very courteous",
-    "primaryObjective": "Help customers resolve their needs"
-  }
+  "secondaryObjective": "Offer Care+ to anyone buying a device",
+  "marketResearchObjective": "Learn which room customers automate first"
 }
 ```
 
-Making an agent answers `{"agentId", "projectId", "templateId", "name",
-"description", "metadata", "status": "active", "nodes"}`. `description`
-and `metadata` are optional; `metadata` may also hold
-`secondaryObjective` and `marketResearchObjective`. The template is one
-of the project's, or a premade
-platform template, copied into the project for the agent. Giving it a
-rag, `{"ragId": "3700255f-..."}`, takes a ready rag of the project, for
-that agent alone: its nodes with `rag_search` search it, from its next
-query, and other agents of its template keep their own. Both answer 403 for an
-account not in the project, 404 for an account, project, template,
-agent or rag not there, 409 for an inactive template or a rag not
-ready, and 422 for an id that is not a UUID.
+For each objective given, a chat model searches the agent's rag and
+writes a briefing of at most 500 tokens: the facts that serve it, and
+when and how to pursue it. The answer is `{"agentId", "secondaryObjective":
+{"objective", "context"}, "marketResearchObjective": {...}}`, saved on
+the agent as `objective_context` in place of what it had. From its next
+query, its chat model nodes - not the guard or the knowledge gap node -
+read them after their prompt.
+
+Both answer 403 for an account not in the project, 404 for an account,
+project, agent or rag not there, 409 for a rag not ready or an agent
+with no rag, and 422 for an id that is not a UUID or a body with no
+objective.
 
 Asking an agent:
 

@@ -91,6 +91,16 @@ const agentTemplatesValidator = {
   },
 };
 
+// An objective of an agent besides answering, and its helper context.
+const objectiveContext = {
+  bsonType: "object",
+  required: ["objective", "context"],
+  properties: {
+    objective: { bsonType: "string", minLength: 1 },
+    context: { bsonType: "string" },
+  },
+};
+
 const agentsValidator = {
   $jsonSchema: {
     bsonType: "object",
@@ -109,6 +119,15 @@ const agentsValidator = {
           primaryObjective: { bsonType: "string" },
           secondaryObjective: { bsonType: "string" },
           marketResearchObjective: { bsonType: "string" },
+        },
+      },
+      // Its objectives besides answering, each with the helper context
+      // built for it from its rag; read by its chat models.
+      objective_context: {
+        bsonType: "object",
+        properties: {
+          secondaryObjective: objectiveContext,
+          marketResearchObjective: objectiveContext,
         },
       },
       status: { enum: ["active", "paused"] },

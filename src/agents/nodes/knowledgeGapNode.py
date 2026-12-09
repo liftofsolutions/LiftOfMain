@@ -126,6 +126,7 @@ class KnowledgeGapNode(OpenAIChatNode):
     handler = "openai_knowledge_gap"
     description = "Finds what the business's information lacked."
     runsAfterReply = True
+    servesObjectives = False
     role = KNOWLEDGE_GAP_ROLE
 
     def configure(
