@@ -249,23 +249,23 @@ class TestKnowledgeGapNode:
     def testItsPromptIsABasePromptTheAgentFillsIn(self, gapModels):
         node = reserveGapNode(
             system_prompt="List what {{businessName}}'s information lacks.",
-            agent={"name": "Drift agent", "businessName": "Jungle Drift"},
+            agent={"name": "Solvane agent", "businessName": "Solvane"},
         )
 
         assert node.systemPrompt == (
-            "List what Jungle Drift's information lacks.\n\n"
+            "List what Solvane's information lacks.\n\n"
             "The business this chat is for:\n"
-            "- Business: Jungle Drift\n"
-            "- Its agent: Drift agent"
+            "- Business: Solvane\n"
+            "- Its agent: Solvane agent"
         )
 
     def testItIsToldWhatTheBusinessIsFromTheAgentsDetails(self, gapModels):
         details = {
-            "name": "Jungle Drift LINE agent",
-            "description": "Answers guests planning a stay at our campsite.",
-            "persona": "Asha, a guest host",
-            "businessName": "Jungle Drift",
-            "primaryObjective": "help guests plan their stay",
+            "name": "Solvane support agent",
+            "description": "Answers customers about our smart home products.",
+            "persona": "Sam, a support specialist",
+            "businessName": "Solvane",
+            "primaryObjective": "help customers with their devices",
             "serviceTone": "warm",
         }
 
@@ -275,10 +275,10 @@ class TestKnowledgeGapNode:
         assert node.systemPrompt == (
             f"{defaultPrompt}\n\n"
             "The business this chat is for:\n"
-            "- Business: Jungle Drift\n"
-            "- Its agent: Jungle Drift LINE agent\n"
-            "- About it: Answers guests planning a stay at our campsite.\n"
-            "- Its agent's main goal: help guests plan their stay"
+            "- Business: Solvane\n"
+            "- Its agent: Solvane support agent\n"
+            "- About it: Answers customers about our smart home products.\n"
+            "- Its agent's main goal: help customers with their devices"
         )
 
     def testEachGapIsItsQuestionAndWhatToAdd(self, gapModels):

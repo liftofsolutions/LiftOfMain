@@ -214,7 +214,7 @@ Makes an agent of a template.
   "templateId": "uuid",
   "metadata": {
     "persona": "Friendly guide",
-    "businessName": "JungleDrift",
+    "businessName": "Solvane",
     "serviceTone": "warm",
     "primaryObjective": "...",
     "secondaryObjective": "...",
