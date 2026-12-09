@@ -21,7 +21,8 @@ the support chat node, LangGraph and `searchRag`.
    picks support or the way out.
 3. A message turned away goes out with the guard's reply; support is not
    asked, and the search is dropped.
-4. A guard with no rag is refused as it is built.
+4. A guard with no rag is refused as it is built; it is told none of
+   the agent's objectives besides answering.
 5. A guard whose pick OpenAI hands back as a refusal - as its structured
    outputs at times do - still has the message answered: the pick is
    taken from the refusal when it holds one, and otherwise the message
@@ -405,6 +406,26 @@ class TestBuilt:
 
         with pytest.raises(AgentNotRunnableError, match="has no rag"):
             asyncio.run(guardManager.getAgent(PROJECT_ID, AGENT_ID))
+
+    def testGuardIsNotToldTheAgentsObjectives(self, builtModels):
+        guard = NodeManager().reserveNode(
+            "openai_guard",
+            nodeId="guard",
+            name="guard",
+            config={
+                "model": "gpt-5.5",
+                "system_prompt": GUARD_PROMPT,
+                "rag": {"project_id": PROJECT_ID, "rag_id": RAG_ID},
+                "objective_context": {
+                    "secondaryObjective": {
+                        "objective": "Offer the Trek package.",
+                        "context": "The Trek package is 4500 a person.",
+                    }
+                },
+            },
+        )
+
+        assert guard.systemPrompt == GUARD_PROMPT
 
 
 # What the guard's search finds, in the node-level tests.

@@ -25,7 +25,9 @@ once:
    Every node is handed the agent's details, `detailsOf`, in `agent`
    - never a template's own - and a chat model fills the placeholders
    of its base prompt with them: `{{persona}}` becomes the agent's.
-   A copy, not the agent, so no node holds it alive.
+   A copy, not the agent, so no node holds it alive. So is its
+   record's objective context, in OBJECTIVE_CONTEXT, if it has one: its
+   objectives besides answering, each with its helper context.
 4. It builds the LangGraph graph of them, wired as the template says,
    and keeps it compiled, in `graph`.
 
@@ -189,7 +191,7 @@ from agents.nodes import (
 )
 from agents.nodes.channelFormat import WEB
 from agents.nodes.chatModelNode import PICK_LIMITS
-from agents.nodes.promptTemplate import AGENT_DETAILS
+from agents.nodes.promptTemplate import AGENT_DETAILS, OBJECTIVE_CONTEXT
 from LLM import USAGE_LOG
 
 LOGGER = logging.getLogger(__name__)
@@ -487,10 +489,12 @@ class Agent:
         ragId: str | None = None,
         description: str | None = None,
         metadata: dict | None = None,
+        objectiveContext: dict | None = None,
     ) -> None:
         """An agent not built yet: who it is, the node manager it reserves
-        its nodes from, the rag its nodes search, if it has one, and
-        what it is for and like: its description and metadata."""
+        its nodes from, the rag its nodes search, if it has one, what it
+        is for and like: its description and metadata, and its objectives
+        besides answering, each with its helper context."""
         self.agentId = agentId
         self.name = name
         self.projectId = projectId
@@ -499,6 +503,7 @@ class Agent:
         self.ragId = ragId
         self.description = description
         self.metadata = dict(metadata or {})
+        self.objectiveContext = dict(objectiveContext or {})
         # Its reserved nodes, and the graph built of them.
         self.nodes: list[NodeBase] = []
         self.graph: CompiledStateGraph | None = None
@@ -798,9 +803,10 @@ class Agent:
 
     def _configOf(self, node: dict, nodeType: dict) -> dict:
         """The config the node runs with: its own, merged over its type's;
-        the agent's details, in AGENT_DETAILS; and, if it has
-        `rag_search`, the agent's rag, in `rag`: as no config but the
-        agent's names either.
+        the agent's details, in AGENT_DETAILS; its objective context, if
+        it has one, in OBJECTIVE_CONTEXT; and, if it has `rag_search`,
+        the agent's rag, in `rag`: as no config but the agent's names
+        either.
 
         Raises:
             AgentNotRunnableError: If the node searches a rag, and the
@@ -808,7 +814,10 @@ class Agent:
         """
         config = mergeConfig(nodeType.get("config", {}), node.get("config", {}))
         config.pop("rag", None)
+        config.pop(OBJECTIVE_CONTEXT, None)
         config[AGENT_DETAILS] = self.detailsOf()
+        if self.objectiveContext:
+            config[OBJECTIVE_CONTEXT] = dict(self.objectiveContext)
         if config.get("rag_search"):
             if self.ragId is None:
                 raise AgentNotRunnableError(
@@ -864,6 +873,7 @@ async def loadAgent(
             f"Agent {agentId!r} is {status}; only an active agent runs."
         )
     metadata = record.get("metadata")
+    objectiveContext = record.get(OBJECTIVE_CONTEXT)
     agent = Agent(
         agentId,
         record["name"],
@@ -873,6 +883,7 @@ async def loadAgent(
         record.get("rag_id") if record.get("rag_enabled") else None,
         record.get("description"),
         metadata if isinstance(metadata, dict) else None,
+        objectiveContext if isinstance(objectiveContext, dict) else None,
     )
     await agent.build()
     return agent

@@ -18,6 +18,12 @@ The details are the agent's, as `Agent.detailsOf` hands them to each of
 its nodes, in its config's AGENT_DETAILS: its `name` and `description`,
 and its record's `metadata` - `persona`, `businessName`, `serviceTone`,
 `primaryObjective`, `secondaryObjective`, `marketResearchObjective`.
+
+An agent may have objectives besides answering, OBJECTIVE_KINDS, each
+with a helper context built for it from its rag - see the agents'
+`buildObjectiveContext`. The agent hands them to each node in its
+config's OBJECTIVE_CONTEXT, and `objectivesOf` is what a model answering
+customers is told of them, after its prompt.
 """
 
 import re
@@ -25,6 +31,22 @@ from collections.abc import Mapping
 
 # The config key the agent hands each node its details in.
 AGENT_DETAILS = "agent"
+# The config key - and the agent's record's - its objectives besides
+# answering are in, by kind: each `{"objective", "context"}`, the
+# objective and the helper context built for it.
+OBJECTIVE_CONTEXT = "objective_context"
+# The objectives an agent may have besides answering, by kind, each as a
+# model reads its name.
+OBJECTIVE_KINDS = {
+    "secondaryObjective": "Secondary objective",
+    "marketResearchObjective": "Market research objective",
+}
+# What a model reads before them.
+OBJECTIVES_ABOUT = (
+    "Besides answering, serve these objectives of the business where "
+    "they fit the conversation naturally - never ahead of what the "
+    "customer asked, and never with anything you were not given."
+)
 # A placeholder: a detail's key, in double braces.
 PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_]\w*)\s*\}\}")
 
@@ -46,3 +68,18 @@ def fillPrompt(
         return ""
 
     return PLACEHOLDER.sub(detailOf, prompt), missing
+
+
+def objectivesOf(objectiveContext: Mapping[str, dict] | None) -> str:
+    """What a model is told of the agent's objectives besides answering:
+    each, and the helper context built for it; nothing, with none."""
+    objectiveContext = objectiveContext or {}
+    parts = [
+        f"{label}: {objectiveContext[kind]['objective']}\n"
+        f"{objectiveContext[kind]['context']}"
+        for kind, label in OBJECTIVE_KINDS.items()
+        if kind in objectiveContext
+    ]
+    if not parts:
+        return ""
+    return "\n\n".join([OBJECTIVES_ABOUT, *parts])

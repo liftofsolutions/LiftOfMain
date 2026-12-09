@@ -20,8 +20,8 @@ The dummy account and project are written to Firestore, and
 `Ptest/docs/newDoc.rar` is indexed from its URL into a rag of the project.
 Then, for each agent, in order:
 
-1. The template and its node types are written to Firestore by hand; the
-   agent is configured through its endpoint, then given the rag.
+1. The template, its node types and the agent are written to Firestore
+   by hand; the agent is given the rag through its endpoint.
 2. One warm-up query builds the agent; its time is printed apart.
 3. The question - AGENT_TIMING_QUESTION in the environment, or the first
    of `solvaneQuestion.json` - is asked once, in a new conversation, and timed
@@ -66,10 +66,10 @@ from AgentStressTest import (  # noqa: E402
     FLOWS,
     GUARD_MODEL,
     SUPPORT_MAX_TOKENS,
-    configureAgent,
     configureRag,
     deleteConversations,
     waitForConversations,
+    writeAgent,
 )
 from dummyData import DummyData  # noqa: E402
 from RagQualityTest import (  # noqa: E402, F401
@@ -251,7 +251,7 @@ class TestAgentSingleQueryTiming:
                 records.extend(flowRecords)
                 writeRecords(firestoreClient, flowRecords)
                 templateId = flowRecords[-1][1]["_id"]
-                agentId = configureAgent(client, dummy, templateId)
+                agentId = writeAgent(firestoreClient, dummy, templateId)
                 agentIds.append(agentId)
                 configureRag(client, dummy, agentId, ragId)
                 print(f"   {flow}: template {templateId}, agent {agentId}")

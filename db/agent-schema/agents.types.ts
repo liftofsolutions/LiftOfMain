@@ -143,6 +143,11 @@ export interface AgentTemplate {
 
 export type AgentStatus = "active" | "paused";
 
+export interface ObjectiveContext {
+  objective: string;      // e.g. "Offer Care+ to anyone buying a device"
+  context: string;        // what the agent needs to serve it, 500 tokens at most
+}
+
 export interface Agent {
   _id: string;            // PK. UUID v4
   project_id: string;     // FK → projects._id
@@ -156,6 +161,13 @@ export interface Agent {
     primaryObjective?: string;        // e.g. "Help customers resolve their needs"
     secondaryObjective?: string;      // e.g. "Mention Product 1 when relevant"
     marketResearchObjective?: string; // e.g. "Learn about customer preferences and related product interest"
+  };
+  // Its objectives besides answering, each with the helper context built
+  // for it from its rag (POST .../{agentId}/objectiveContext); its chat
+  // models read them after their system prompt.
+  objective_context?: {
+    secondaryObjective?: ObjectiveContext;
+    marketResearchObjective?: ObjectiveContext;
   };
   status: AgentStatus;
   rag_enabled?: boolean;  // its nodes with rag_search search rag_id

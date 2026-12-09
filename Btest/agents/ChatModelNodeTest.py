@@ -18,7 +18,8 @@ Every node is reserved as the example template's reply node.
    answer to `messages`; with no prompt in the config, the `chatAgent`
    prompt is sent. A base prompt's placeholders are filled in with the
    agent's details the config holds; one the agent lacks is left
-   empty, and logged.
+   empty, and logged. The agent's objectives besides answering, each
+   with its helper context, are told after the prompt.
 4. Choosing sends the same, and has the model answer in a shape: its
    answer, and the id of one of the choices - each read with what it is
    - and no other. An answer OpenAI hands back as a refusal is taken; a
@@ -72,6 +73,18 @@ REPLY_NODE_ID = "473b3fd6-5886-40fc-bd5a-a5d414591bf2"
 QUESTION = "Do you deliver to Pune?"
 ANSWER = "Yes, we deliver to Pune in 2-3 business days."
 SYSTEM_PROMPT = "You are Acme's sales assistant. Answer briefly."
+# The agent's objectives besides answering, as the agent hands them to a
+# node: market research first, which the model is told second.
+OBJECTIVE_CONTEXT = {
+    "marketResearchObjective": {
+        "objective": "Learn how customers found us.",
+        "context": "Ask once, after the answer, how they heard of Acme.",
+    },
+    "secondaryObjective": {
+        "objective": "Offer the express delivery.",
+        "context": "Express delivery is 199, next day in Pune.",
+    },
+}
 # A template's base prompt, and the agent details it is filled in with.
 BASE_PROMPT = (
     "You are {{persona}}, of {{businessName}}. Be {{ serviceTone }}. "
@@ -517,6 +530,28 @@ class TestCall:
 
         [model] = builtModels
         assert model.received[0][0] == SystemMessage(SYSTEM_PROMPT)
+
+    def testTheAgentsObjectivesAreToldAfterThePromptInOrder(
+        self, builtModels
+    ):
+        node = reserveReply(
+            NodeManager(), objective_context=OBJECTIVE_CONTEXT
+        )
+
+        asyncio.run(node(buildState()))
+
+        [model] = builtModels
+        assert model.received[0][0] == SystemMessage(
+            "You are Acme's sales assistant. Answer briefly.\n\n"
+            "Besides answering, serve these objectives of the business "
+            "where they fit the conversation naturally - never ahead of "
+            "what the customer asked, and never with anything you were "
+            "not given.\n\n"
+            "Secondary objective: Offer the express delivery.\n"
+            "Express delivery is 199, next day in Pune.\n\n"
+            "Market research objective: Learn how customers found us.\n"
+            "Ask once, after the answer, how they heard of Acme."
+        )
 
 
 class TestChoice:

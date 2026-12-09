@@ -26,8 +26,8 @@ Interactive docs: run `uv run fastapi dev src/main.py` and open `/docs`.
 | GET | `/rag/{accountUuid}/{projectId}/rags` | List a project's rags |
 | POST | `/rag/{accountUuid}/{projectId}/rags/{ragId}/query` | Query a rag |
 | DELETE | `/rag/{accountUuid}/{projectId}/rags/{ragId}` | Delete a rag |
-| POST | `/agents/{accountUuid}/{projectId}` | Configure an agent |
 | POST | `/agents/{accountUuid}/{projectId}/{agentId}/rag` | Give it a rag |
+| POST | `/agents/{accountUuid}/{projectId}/{agentId}/objectiveContext` | Build its objective context |
 | POST | `/agents/{projectId}/{agentId}/query` | Query an agent |
 | POST | `/agents/{projectId}/{agentId}/query?channel=…` | Provider webhook |
 | POST | `/agents/{agentId}/warmup` | Build an agent before its first message |
@@ -189,53 +189,18 @@ not finish its part. Returns `{ "ragId": "..." }`.
 
 Prefix `/agents`. An agent runs a **template** (a graph of nodes), may
 search one rag, and answers on its query URL - either directly or as a
-messaging provider's webhook.
+messaging provider's webhook. The agent's record is made by the
+platform, in Firestore; no route here makes one.
 
-**Two kinds of route:**
+**Three kinds of route:**
 
 - **Configuration** - done by a project member, scoped to
-  `accountUuid/projectId`.
+  `accountUuid/projectId/agentId`: its rag, its objective context.
 - **Query** - public, scoped only to `projectId/agentId`.
 - **Warm-up** - public, scoped only to `agentId`.
 
 There is **no start and no stop**: a query builds the agent if it is not
 already kept in memory, and a warm-up builds it ahead of that query.
-`warmup` is declared before `/{accountUuid}/{projectId}`, which would
-otherwise take its path.
-
-### `POST /agents/{accountUuid}/{projectId}` → `ConfigureAgentResponse`
-
-Makes an agent of a template.
-
-```json
-{
-  "name": "Support bot",
-  "description": "Answers customer questions",
-  "templateId": "uuid",
-  "metadata": {
-    "persona": "Friendly guide",
-    "businessName": "Solvane",
-    "serviceTone": "warm",
-    "primaryObjective": "...",
-    "secondaryObjective": "...",
-    "marketResearchObjective": "..."
-  },
-  "nodes": [{ "nodeId": "whatsappIn", "credentialId": "uuid" }]
-}
-```
-
-- `name`: 1-120 chars; `description`: up to 500.
-- `templateId`: a template of the project, or a premade platform template
-  (copied into the project).
-- `metadata`: every field optional. Chat model base prompts may name them
-  in double braces - `{{persona}}`, `{{businessName}}` - and they are
-  filled in when the agent is built.
-- `nodes`: the template's nodes that need a credential (e.g. WhatsApp,
-  LINE), **each node once** - naming a node twice is a 422. With any,
-  the agent runs its own copy of the template.
-
-Response: `agentId`, `projectId`, `templateId`, `name`, `description`,
-`metadata`, `status`, and `nodes` (`nodeId`, `name`, `credentialId`).
 
 ### `POST /agents/{accountUuid}/{projectId}/{agentId}/rag` → `ConfigureRagResponse`
 
@@ -246,6 +211,48 @@ Gives the agent a **ready** rag of the same project as its knowledge base.
 ```
 
 Returns `{ "agentId": "...", "ragId": "..." }`.
+
+### `POST /agents/{accountUuid}/{projectId}/{agentId}/objectiveContext` → `ObjectiveContextResponse`
+
+Builds a **helper context** for each of the agent's objectives besides
+answering, from its rag, saves it for its chat models, and returns it.
+The agent needs its rag first.
+
+```json
+{
+  "secondaryObjective": "Offer Care+ to anyone buying a device",
+  "marketResearchObjective": "Learn which room customers automate first"
+}
+```
+
+- Each field is optional, but at least one is required, and neither may
+  be empty (422).
+- For each objective, a chat model (`gpt-6-luna`, the `objectiveContext`
+  prompt) searches the agent's rag as often as it needs, then writes a
+  briefing: the facts and figures that serve the objective, and when
+  and how to pursue it. Each is **500 tokens at most**, so both stay
+  within 1,000. Both are built at once, and the call waits for them.
+- They are saved on the agent's record as `objective_context`,
+  **replacing** what was there: an objective left out of the call is
+  dropped.
+- The agent, if kept, is dropped, so its next query builds it afresh.
+  Its chat model nodes then read the objectives and their contexts after
+  their system prompt. The guard and the knowledge gap node do not.
+
+```json
+{
+  "agentId": "...",
+  "secondaryObjective": { "objective": "...", "context": "..." },
+  "marketResearchObjective": { "objective": "...", "context": "..." }
+}
+```
+
+| Status | When |
+| --- | --- |
+| 403 | The account is not a member of the project |
+| 404 | No such account, project or agent |
+| 409 | The agent has no rag |
+| 422 | No objective, or an empty one |
 
 ### `POST /agents/{projectId}/{agentId}/query` → `QueryAgentResponse`
 
@@ -327,12 +334,14 @@ instances, warm each one or route an agent's traffic to the same one.
 ### Typical agent setup
 
 1. `POST /rag/.../jobs`, then `.../submit`, poll `.../status` until ready.
-2. `POST /agents/{accountUuid}/{projectId}` with the template and any
-   channel credentials.
+2. The platform writes the agent's record - its template, channel
+   credentials and metadata - to Firestore; no route here makes one.
 3. `POST /agents/{accountUuid}/{projectId}/{agentId}/rag` with the ragId.
-4. Optionally `POST /agents/{agentId}/warmup`, so the first customer does
+4. Optionally `POST /agents/{accountUuid}/{projectId}/{agentId}/objectiveContext`
+   with its secondary and market research objectives.
+5. Optionally `POST /agents/{agentId}/warmup`, so the first customer does
    not wait for the build.
-5. Either call `POST /agents/{projectId}/{agentId}/query` directly, or
+6. Either call `POST /agents/{projectId}/{agentId}/query` directly, or
    paste that URL with `?channel=whatsapp` / `?channel=line` into the
    provider's console as the webhook.
 

@@ -50,6 +50,11 @@ config picks:
   times a run's model picks each node, by id. `{"<draft>": 3}` sends a
   run back to draft three times at most.
 
+The agent hands every node its objectives besides answering, with the
+helper context built for each, in OBJECTIVE_CONTEXT: a node whose class
+`servesObjectives` tells its model of them after its prompt, as
+`objectivesOf` words it - not a guard, nor a knowledge gap node.
+
 Nothing else in the config reaches the model's settings: a `base_url`,
 say, would send the platform's key somewhere else. A call sends the
 system prompt - how the run's `channel` shows a reply after it, its
@@ -119,7 +124,12 @@ from agents.nodes.channelFormat import formatOf
 from agents.nodes.chatHistoryNode import historyMessagesOf, summaryOf
 from agents.nodes.credential import Credential
 from agents.nodes.nodeBase import NodeBase
-from agents.nodes.promptTemplate import AGENT_DETAILS, fillPrompt
+from agents.nodes.promptTemplate import (
+    AGENT_DETAILS,
+    OBJECTIVE_CONTEXT,
+    fillPrompt,
+    objectivesOf,
+)
 from agents.nodes.specialNodes import OUTPUT_NODE_ID, awaitChatHistory
 from documentProcessing.service import searchRag
 from LLM import ChatModel, buildChatModel
@@ -346,6 +356,9 @@ class ChatModelNode(NodeBase):
     # Whether its provider takes tool_choice "none", asking for an answer
     # with the tools still bound; Meta's takes only "auto".
     takesNoToolChoice: ClassVar[bool] = True
+    # Whether its model serves the agent's objectives besides answering,
+    # told of them after its prompt.
+    servesObjectives: ClassVar[bool] = True
     # The role in `systemPrompt.json` whose prompt it sends when its
     # config has none.
     role: ClassVar[str] = DEFAULT_ROLE
@@ -385,6 +398,9 @@ class ChatModelNode(NodeBase):
         )
         if self.config.get(CALCULATOR):
             self.systemPrompt = f"{self.systemPrompt}\n\n{CALCULATOR_ABOUT}"
+        objectives = objectivesOf(self.config.get(OBJECTIVE_CONTEXT))
+        if objectives and self.servesObjectives:
+            self.systemPrompt = f"{self.systemPrompt}\n\n{objectives}"
 
     def filledPrompt(self, prompt: str) -> str:
         """`prompt`, its placeholders filled in with the agent's

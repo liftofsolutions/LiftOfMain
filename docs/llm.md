@@ -81,7 +81,11 @@ Today each role has only the shared default. To give a provider or a model
 its own prompt, add it beside `default`; no code changes.
 
 Roles: `reviewer`, `chunker`, `summarizer`, `ragResponseEvaluator`,
-`chatAgent`, `topicDetector`. `topicDetector` is the one rag jobs use:
+`chatAgent`, `knowledgeGap`, `objectiveContext`, `topicDetector`.
+`objectiveContext` is what `POST .../{agentId}/objectiveContext` sends a
+chat model with the agent's rag, for each of its objectives besides
+answering: it searches, then writes a helper context of 500 tokens at
+most. `topicDetector` is the one rag jobs use:
 `documentProcessing/topicDetector.py` sends it a file's numbered lines,
 after the topics and summaries it gave for the document's earlier files,
 and takes back its topic sections, each with a summary of at most three

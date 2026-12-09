@@ -30,8 +30,8 @@ REASONING, and the guard works its sums out with the calculator.
 In order:
 
 1. `Ptest/docs/newDoc.rar` is indexed into a rag of the dummy project.
-2. The template and its node types are written; the agent is configured
-   through its endpoint, then given the rag.
+2. The template, its node types and the agent are written; the agent
+   is given the rag through its endpoint.
 3. One warm-up query builds the agent.
 4. Every question of `solvaneQuestion.json` - AGENT_QUALITY_QUESTIONS of them,
    spread over the documents, if the environment names fewer - is asked,
@@ -90,12 +90,12 @@ from AgentConversationTest import (  # noqa: E402, F401
     writeRecords,
 )
 from AgentStressTest import (  # noqa: E402
-    configureAgent,
     configureRag,
     costsOf,
     deleteConversations,
     printCosts,
     usageLogged,
+    writeAgent,
 )
 from dummyData import DummyData  # noqa: E402
 from RagQualityTest import (  # noqa: E402, F401
@@ -572,7 +572,7 @@ class TestAgentQuality:
             records = agentRecordsOf(dummy)
             writeRecords(firestoreClient, records)
             templateId = records[-1][1]["_id"]
-            agentId = configureAgent(client, dummy, templateId)
+            agentId = writeAgent(firestoreClient, dummy, templateId)
             configureRag(client, dummy, agentId, ragId)
             print(f"   template {templateId}, agent {agentId}")
             checkLog(server, "configure")

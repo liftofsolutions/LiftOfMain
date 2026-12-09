@@ -35,8 +35,9 @@ In order:
 2. `Ptest/docs/newDoc.rar` is indexed from its URL, through the rag
    endpoints, into a rag of the project.
 3. The template and its node types are written to Firestore by hand.
-4. The agent is configured through its endpoint, running the template,
-   then given the rag through its own.
+4. The agent is written by hand too, running the template - the
+   platform makes an agent's record - then given the rag through its
+   endpoint.
 5. One warm-up query builds the agent; its time is kept apart.
 6. QUERY_COUNT queries - the questions of `solvaneQuestion.json` in turn, each
    with a new `convoId` - are sent AT_ONCE at a time, and each is timed
@@ -355,19 +356,32 @@ FLOWS = {
 }
 
 
-def configureAgent(
-    client: httpx.Client, dummy: DummyData, templateId: str
+def writeAgent(
+    firestoreClient: firestore.Client, dummy: DummyData, templateId: str
 ) -> str:
-    """The id of the agent the endpoint makes of the template."""
-    response = client.post(
-        f"/agents/{dummy.accountUuid}/{dummy.projectId}",
-        json={"name": "Stress support agent", "templateId": templateId},
+    """The id of a new agent of the template, active, written to Firestore
+    by hand - the platform makes an agent's record, not an endpoint."""
+    now = datetime.now(timezone.utc)
+    agentId = newId()
+    writeRecords(
+        firestoreClient,
+        [
+            (
+                AGENTS,
+                {
+                    "_id": agentId,
+                    "project_id": dummy.projectId,
+                    "template_id": templateId,
+                    "name": "Stress support agent",
+                    "status": "active",
+                    "created_by": dummy.accountUuid,
+                    "created_at": now,
+                    "updated_at": now,
+                },
+            )
+        ],
     )
-    assert response.status_code == 200, response.text
-    configured = response.json()
-    assert configured["templateId"] == templateId, configured
-    assert configured["status"] == "active", configured
-    return configured["agentId"]
+    return agentId
 
 
 def configureRag(
@@ -710,7 +724,7 @@ class TestAgentStress:
             records = FLOWS[FLOW](dummy)
             writeRecords(firestoreClient, records)
             templateId = records[-1][1]["_id"]
-            agentId = configureAgent(client, dummy, templateId)
+            agentId = writeAgent(firestoreClient, dummy, templateId)
             configureRag(client, dummy, agentId, ragId)
             print(f"   template {templateId}, agent {agentId}")
             checkLog(server, "configure")
